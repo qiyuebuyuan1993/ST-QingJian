@@ -1,24 +1,47 @@
 <div class="response-linter-settings">
-  <div class="rl-switches">
-    <label><input id="rl-enabled" type="checkbox">启用清笺</label>
-    <label><input id="rl-auto-fix" type="checkbox" aria-describedby="rl-action-help">自动检查新回复</label>
+  <div class="rl-tabs" role="tablist" aria-label="清笺设置">
+    <button type="button" id="rl-tab-home" role="tab" aria-selected="true" aria-controls="rl-home">整理回复</button>
+    <button type="button" id="rl-tab-order" role="tab" aria-selected="false" aria-controls="rl-profile-editor" tabindex="-1">标签排序</button>
+    <button type="button" id="rl-tab-more" role="tab" aria-selected="false" aria-controls="rl-more" tabindex="-1">更多</button>
   </div>
-  <section class="rl-repair-plan-section" aria-labelledby="rl-features-title">
-    <h4 id="rl-features-title">要修复什么？<small>可多选</small></h4>
+  <div id="rl-profile-bar">
+    <div class="rl-active-profile">
+      <label for="rl-profile-select">档案</label>
+      <select id="rl-profile-select" aria-describedby="rl-profile-state"></select>
+      <label class="rl-switch"><span>启用清笺</span><input id="rl-enabled" role="switch" type="checkbox"></label>
+    </div>
+    <p id="rl-profile-state" class="rl-note" role="status"></p>
+  </div>
+  <section class="rl-repair-plan-section" id="rl-home" role="tabpanel" aria-labelledby="rl-tab-home">
+    <h4 id="rl-features-title">整理内容</h4>
     <label class="rl-choice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6L12 3ZM4 3v4M2 5h4"/></svg>
+      <span>清理推理泄漏<small>移除误显示的思考过程</small></span>
       <input id="rl-remove-leaked-reasoning" type="checkbox">
-      <span>清理泄漏的推理块<small>去掉误显示的思考过程，如 &lt;think&gt; 里的文字。</small></span>
     </label>
     <label class="rl-choice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <span>补齐正文与时间<small>按已有开头修复结束标记</small></span>
       <input id="rl-repair-sdc-boundary" type="checkbox">
-      <span>修复正文和时间标记<small>有开头时，补齐或调整正文结尾和结束时间。</small></span>
     </label>
     <label class="rl-choice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11M3 12h8M3 18h5M18 4v16m-4-4 4 4 4-4"/></svg>
+      <span>按档案排列标签块<small>调整状态栏、折叠块和选项的顺序</small></span>
       <input id="rl-repair-details-order" type="checkbox">
-      <span>整理折叠块和状态栏<small>按档案排序，例如先放独白，再放选项。</small></span>
     </label>
+    <p id="rl-scope-help" class="rl-note" role="status"></p>
+    <div class="rl-actions">
+      <button id="rl-begin-preview" type="button" class="menu_button rl-primary" aria-describedby="rl-action-help" hidden>启用手动预览</button>
+      <button id="rl-manual-fix" class="menu_button rl-primary" type="button" disabled aria-describedby="rl-action-help">预览最新回复</button>
+      <button id="rl-undo-fix" class="menu_button" type="button" disabled aria-describedby="rl-undo-help">撤销修复</button>
+    </div>
+    <p id="rl-action-help" class="rl-note" role="status"></p>
+    <p id="rl-undo-help" class="rl-note" hidden>可撤销本次打开酒馆以来对最新回复的修复。手动编辑、换页或刷新后可能无法撤销。</p>
+    <div class="rl-auto-row">
+      <label class="rl-switch"><span>自动检查新回复</span><input id="rl-auto-fix" role="switch" type="checkbox" aria-describedby="rl-action-help"></label>
+    </div>
     <div class="rl-pair rl-options">
-      <label>怎么应用
+      <label>处理方式
         <select id="rl-default-auto-fix-action" aria-describedby="rl-action-help">
           <option value="preview">先预览再确认</option>
           <option value="apply">直接应用</option>
@@ -32,46 +55,22 @@
         </select>
       </label>
     </div>
-    <p id="rl-scope-help" class="rl-note" role="status"></p>
-    <div id="rl-quick-setup">
-      <button type="button" class="menu_button" id="rl-repair-first" aria-describedby="rl-first-help">新回复先修复原文</button>
-      <span id="rl-first-help" class="rl-note">自动清理推理，并直接应用已勾选的修复。取消「自动检查新回复」即可关闭。</span>
-    </div>
-    <div class="rl-actions">
-      <button id="rl-manual-fix" class="menu_button rl-primary" type="button" disabled aria-describedby="rl-action-help">预览修复</button>
-      <button id="rl-undo-fix" class="menu_button" type="button" disabled aria-describedby="rl-undo-help">撤销修复</button>
-    </div>
-    <p id="rl-action-help" class="rl-note" role="status"></p>
-    <p id="rl-undo-help" class="rl-note" hidden>可撤销本次打开酒馆以来对最新回复的修复。手动编辑、换页或刷新后可能无法撤销。</p>
   </section>
 
-  <div class="rl-active-profile">
-    <label for="rl-profile-select">当前档案</label>
-    <select id="rl-profile-select" aria-describedby="rl-profile-state"></select>
-  </div>
-  <p id="rl-profile-state" class="rl-note" role="status"></p>
-  <details id="rl-profile-editor">
-    <summary>编辑档案与推理标签</summary>
+  <section id="rl-profile-editor" role="tabpanel" aria-labelledby="rl-tab-order" hidden>
     <div class="rl-stack">
-      <p class="rl-note">档案告诉清笺怎样辨认正文和其他部分。不同角色卡可以各存一份。改好后点「保存并使用」。</p>
-      <div class="rl-actions">
-        <button type="button" class="menu_button" id="rl-profile-new">新建档案</button>
-        <button type="button" class="menu_button" id="rl-profile-copy">复制一份</button>
-        <button type="button" class="menu_button" id="rl-profile-remove" disabled>删除档案</button>
+      <div class="rl-order-head">
+        <h4>标签顺序</h4>
+        <button type="button" class="menu_button" id="rl-profile-detect">从最新回复识别</button>
       </div>
-      <label>档案名称<input id="rl-profile-name" type="text" class="text_pole" maxlength="60" placeholder="例如 雨天日记" spellcheck="false"></label>
-      <details id="rl-profile-tags">
-        <summary>推理标签</summary>
-        <div class="rl-stack">
-          <p class="rl-note">每行一个，也能用逗号或顿号隔开。填 think、&lt;think&gt; 或 &lt;/think&gt; 都可以。相同标签只选一种处理方式。</p>
-          <label>整段清理<textarea id="rl-profile-reasoning-blocks" class="text_pole" rows="3" spellcheck="false" placeholder="think&#10;thinking&#10;konatan_planning~" aria-describedby="rl-profile-reasoning-blocks-help"></textarea></label>
-          <p class="rl-note" id="rl-profile-reasoning-blocks-help">删除标签和里面的文字。落单的结束标签在正文或时间起点前时，连前面的残留一起删。已经进入正文或找不到起点时，只删结束标签。</p>
-          <label>只删标签，保留文字<textarea id="rl-profile-reasoning-tags-only" class="text_pole" rows="2" spellcheck="false" placeholder="选填，例如 analysis_note"></textarea></label>
-          <button type="button" class="menu_button" id="rl-profile-default-tags">恢复默认推理标签</button>
-        </div>
-      </details>
+      <p class="rl-note" id="rl-profile-order-hint">读取当前显示的 AI 回复，只填入标签和顺序。</p>
+      <p id="rl-profile-order-status" class="rl-note" role="status" aria-live="polite"></p>
+      <div id="rl-profile-order-list"></div>
+      <button type="button" id="rl-profile-try" class="menu_button">先用示例试试</button>
+      <p class="rl-note" id="rl-profile-order-scope">保存只更新档案，不会修改聊天。</p>
+      <p id="rl-profile-messages" role="status"></p>
       <details id="rl-profile-layout-section">
-        <summary>照着示例排版</summary>
+        <summary>手动编辑排版示例</summary>
         <div class="rl-stack">
           <p class="rl-note" id="rl-profile-layout-help">整段粘贴即可，不用敲空格。第一对外层标签包住正文，后面的组放在正文外。按标签配对识别层级，保存时只记结构和时间格式。</p>
           <div class="rl-layout-tools">
@@ -82,6 +81,27 @@
           </div>
           <label>排版示例<textarea id="rl-profile-layout" class="text_pole" rows="12" maxlength="24000" spellcheck="false" aria-describedby="rl-profile-layout-help rl-profile-layout-result" placeholder="&lt;content&gt;正文&lt;/content&gt;&#10;&lt;status&gt;状态栏&lt;/status&gt;"></textarea></label>
           <p class="rl-note" role="status" id="rl-profile-layout-result"></p>
+        </div>
+      </details>
+      <details id="rl-profile-manage">
+        <summary>管理档案</summary>
+        <div class="rl-stack">
+          <div class="rl-actions">
+            <button type="button" class="menu_button" id="rl-profile-new">新建档案</button>
+            <button type="button" class="menu_button" id="rl-profile-copy">复制一份</button>
+            <button type="button" class="menu_button" id="rl-profile-remove" disabled>删除档案</button>
+          </div>
+          <label>档案名称<input id="rl-profile-name" type="text" class="text_pole" maxlength="60" placeholder="例如 雨天日记" spellcheck="false"></label>
+        </div>
+      </details>
+      <details id="rl-profile-tags">
+        <summary>推理标签</summary>
+        <div class="rl-stack">
+          <p class="rl-note">每行一个，也能用逗号或顿号隔开。填 think、&lt;think&gt; 或 &lt;/think&gt; 都可以。相同标签只选一种处理方式。</p>
+          <label>整段清理<textarea id="rl-profile-reasoning-blocks" class="text_pole" rows="3" spellcheck="false" placeholder="think&#10;thinking&#10;konatan_planning~" aria-describedby="rl-profile-reasoning-blocks-help"></textarea></label>
+          <p class="rl-note" id="rl-profile-reasoning-blocks-help">删除标签和里面的文字。落单的结束标签在正文或时间起点前时，连前面的残留一起删。已经进入正文或找不到起点时，只删结束标签。</p>
+          <label>只删标签，保留文字<textarea id="rl-profile-reasoning-tags-only" class="text_pole" rows="2" spellcheck="false" placeholder="选填，例如 analysis_note"></textarea></label>
+          <button type="button" class="menu_button" id="rl-profile-default-tags">恢复默认推理标签</button>
         </div>
       </details>
       <details id="rl-profile-legacy-body">
@@ -122,14 +142,17 @@
           <p id="rl-profile-auxiliaries-help" class="rl-note">用来判断正文在哪里结束。每行填一个开头，示例中已有的组不用再填。</p>
         </div>
       </details>
-      <p id="rl-profile-messages" role="status"></p>
-      <div class="rl-actions">
+      <div class="rl-actions rl-save-row">
         <button id="rl-profile-save" class="menu_button rl-primary" type="button">保存并使用</button>
         <button id="rl-profile-discard" class="menu_button" type="button">放弃草稿</button>
       </div>
     </div>
-  </details>
-
+  </section>
+  <section id="rl-more" role="tabpanel" aria-labelledby="rl-tab-more" hidden>
+    <div id="rl-quick-setup">
+      <button type="button" class="menu_button" id="rl-repair-first" aria-describedby="rl-first-help">新回复先修复原文</button>
+      <span id="rl-first-help" class="rl-note">开启自动检查和推理清理，直接改新回复原文，其他已选项目也一起应用。</span>
+    </div>
   <details>
     <summary>历法和时间推进</summary>
     <div class="rl-stack">
@@ -186,16 +209,19 @@
     </div>
   </details>
   <details id="rl-release-notes">
-    <summary>版本更新说明 <small>2.0.0</small></summary>
+    <summary>版本更新说明 <small>2.1.0</small></summary>
     <div class="rl-stack">
+      <h4>2.1.0</h4>
+      <p>第一次使用可以一键启用手动预览。整理、标签排序和更多设置分开显示，操作前就能看到会改显示还是原文。</p>
+      <p>在「标签排序」里从最新回复识别结构。拖动左侧手柄或点上下箭头排序，再保存档案。保存不会改聊天，手动排版和旧档案仍然可用。</p>
+      <p>「更多」里的「新回复先修复原文」会在启用前确认。开启后会直接处理后续新回复，取消「自动检查新回复」可关闭。</p>
       <h4>2.0.0</h4>
       <p>响应检查器更名为「清笺 · 回复整理」。原设置、档案和快捷按钮可以继续用。请在酒馆扩展管理里禁用旧版，再刷新页面。</p>
       <p>点「新回复先修复原文」后，清笺会先清理能确认的推理。流式正文一结束，词汇映射就能开始改写，千千结随后读取终稿。只改显示时，模型仍会读到原文。</p>
       <p>清笺最多等词汇映射两分钟。连续生成时若千千结还在处理上一楼，下一轮最多等 1 秒。超时后请核对正文和摘要。</p>
       <p>切换聊天或候选、开始新一轮生成会让旧预览失效。手动编辑或改写后，撤销会保留后来的改动。应用和撤销会通知酒馆刷新这一楼。</p>
       <p>设置和预览支持日间、夜间或跟随酒馆。排版示例支持多层折叠块、时间和自动缩进。</p>
-      <h4>1.4.18</h4>
-      <p>落单的推理结束标签在正文或时间起点之前时，会连同开头的反引号和收尾文字一起清理。</p>
     </div>
   </details>
+  </section>
 </div>

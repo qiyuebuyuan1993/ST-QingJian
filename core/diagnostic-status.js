@@ -5,7 +5,7 @@ import { messageHandler } from './message-handler.js';
 import { getDiagnostics } from './diagnostics.js';
 
 let lastChat, lastId, session = 0;
-export function diagnosticSnapshot(settings = {}, version = globalThis.ResponseLinter?.version || '2.0.0') {
+export function diagnosticSnapshot(settings = {}, version = globalThis.ResponseLinter?.version || '2.1.0') {
   const ctx = getFreshContext();
   if (ctx?.chat !== lastChat || chatIdentity(ctx) !== lastId) {
     lastChat = ctx?.chat; lastId = chatIdentity(ctx); session++;

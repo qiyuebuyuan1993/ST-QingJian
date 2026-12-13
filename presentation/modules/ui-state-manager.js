@@ -71,31 +71,31 @@ export class UIStateManager {
       const target = repairTarget(settings.writeScope);
       const streaming = isStreamingContext(getFreshContext());
       const canUndo = latestMessageId !== null && window.backendController?.canUndoFix(latestMessageId);
+      const available = hasEnabledFeature(settings);
+      const start = !enabled || !available;
       const blocker = !window.backendController ? '清笺还在加载，请稍候。'
-        : !enabled ? '先启用清笺，再勾选需要修复的项目。'
-        : !hasEnabledFeature(settings) ? '请至少勾选一项。看到思考内容时，选第一项就够了。'
         : streaming ? '回复还在生成，请等它写完。'
-        : latestMessageId === null ? '还没有 AI 回复。收到回复后就能修复。' : '';
-      const help = settings.autoFix
-        ? (preview ? '新回复有问题时会弹出预览。手动检查只看最新一条 AI 回复。'
-          : '新回复有问题时会直接修改。点修复按钮也会立即改动最新回复。')
-        : (preview ? '只检查最新一条 AI 回复。确认应用前不会修改。' : '点按钮会立即修改最新一条 AI 回复，跳过预览。');
-      const first = enabled && settings.autoFix && !preview && target.mode !== 'display' && hasEnabledFeature(settings);
-      const late = target.displayOnly
-        ? (target.mode === 'auto' ? '千千结已启用，手动修复和预览确认只改显示。' : '只改显示。') + '记忆和模型仍读取原文。'
-        : target.memoryActive ? '手动改原文或撤销，千千结可能会重做摘要。'
-        : '会修改显示和发给模型的原文。';
-      const scopeHelp = first
-        ? (target.memoryActive ? '新回复先修复原文。若词汇映射正在改写，会等它写完再通知。' : '新回复先修复原文，供模型读取。') +
-          (target.memoryActive ? (target.displayOnly ? '手动修复只改显示，改旧回复请选「同时改原文」。' : late) : '')
-        : late;
+        : !start && latestMessageId === null ? '还没有 AI 回复。收到回复后就能修复。' : '';
+      const help = start
+        ? (!available ? '开启手动预览，先检查推理泄漏。可勾选其他项目。'
+          : '启用后按已选项目手动预览，不会自动检查。')
+        : settings.autoFix ? (preview ? '新回复有问题时会弹出预览。' : '新回复会自动修复，不再弹出预览。')
+        : preview ? '仅检查当前聊天的最新一条 AI 回复。' : '立即修改最新一条 AI 回复，跳过预览。';
+      const first = !start && settings.autoFix && !preview && target.mode !== 'display';
+      const scopeHelp = first && target.displayOnly ? '新回复自动改原文。手动修复只改显示。'
+        : target.displayOnly ? '只改显示，记忆和模型仍读取原文。'
+        : preview || start ? '确认应用后会修改聊天原文。'
+        : target.memoryActive ? '会改聊天原文，千千结可能重做摘要。'
+        : '会改聊天原文，影响后续模型读取。';
       const shortcut = !first || !settings.removeLeakedReasoning;
       $('#rl-quick-setup').prop('hidden', !shortcut);
-      $('#rl-manual-fix').prop('disabled', !!blocker || !!this.busy);
+      $('#rl-begin-preview').prop('hidden', !start).prop('disabled', !!this.busy || streaming || !window.backendController);
+      $('#rl-begin-preview').text(latestMessageId === null ? '启用手动预览' : '启用并预览最新回复');
+      $('#rl-manual-fix').prop('hidden', start).prop('disabled', start || !!blocker || !!this.busy);
       $('#rl-undo-fix').prop('disabled', !canUndo || streaming || !!this.busy);
-      $('#rl-manual-fix').text(this.busy === 'apply' ? '检查中…' : preview ? '预览修复' : target.displayOnly ? '直接修复显示' : '直接修复最新回复');
-      $('#rl-main-panel-status').text(!enabled ? '未启用' : !hasEnabledFeature(settings) ? '待选择' : settings.autoFix ? '自动检查' : '手动检查');
-      $('#rl-scope-help').text(scopeHelp);
+      $('#rl-manual-fix').text(this.busy === 'apply' ? '检查中…' : preview ? '预览最新回复' : target.displayOnly ? '直接修复显示' : '直接修复原文');
+      $('#rl-main-panel-status').text(!enabled ? '未启用' : !available ? '待选择' : settings.autoFix ? '自动检查' : '手动检查');
+      $('#rl-scope-help').text(scopeHelp).toggleClass('rl-writes-source', !target.displayOnly || first);
       $('#rl-undo-help').prop('hidden', !canUndo);
       $('#rl-action-help').text(blocker || help);
     } catch (error) {

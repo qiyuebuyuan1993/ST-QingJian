@@ -1,5 +1,5 @@
 import { captureMessageTarget, getFreshContext, isAutoRepairReady, isCurrentMessageTarget,
-  messageContent, sameMessageState, snapshotMessage } from './host-context.js';
+  latestAIEntry, messageContent, sameMessageState, snapshotMessage } from './host-context.js';
 import { ensureRepairLifecycle, alreadyHandledIncoming } from './repair-lifecycle.js';
 import { fixCoordinator } from './fix-coordinator.js';
 import { messageModifier } from './message-modifier.js';
@@ -104,14 +104,11 @@ class MessageHandler {
   }
 
   getLatestAIMessage() {
-    const chat = getFreshContext()?.chat;
-    for (let index = (chat?.length ?? 0) - 1; index >= 0; index--) {
-      const message = chat[index];
-      if (!message || message.is_user || message.is_system) continue;
-      return { id: String(message.id ?? index), name: message.name || 'Unknown',
-        content: messageContent(message), timestamp: message.send_date || new Date().toISOString() };
-    }
-    return null;
+    const entry = latestAIEntry(getFreshContext());
+    if (!entry) return null;
+    const { message, index } = entry;
+    return { id: String(message.id ?? index), name: message.name || 'Unknown',
+      content: messageContent(message), timestamp: message.send_date || new Date().toISOString() };
   }
 
   getStatus() {

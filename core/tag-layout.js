@@ -3,13 +3,14 @@ import {
   findProtectedRanges,
   isIndexProtected,
   mergeRanges,
+  REPLY_TAG_RE,
 } from './text-scan.js';
+import { normalizeReasoningTagName } from './reasoning-sanitizer.js';
 
 const MAX_EXAMPLE_LENGTH = 24_000;
 const MAX_PAIRS = 80;
 const MAX_DEPTH = 10;
 const VOID_TAGS = new Set('area base br col embed hr img input link meta param source track wbr'.split(' '));
-const HTML_TAG = /<(\/?)([\p{L}][\p{L}\p{N}_.:-]*)(?=[\s/>])([^"'<>]*(?:(?:"[^"]*"|'[^']*')[^"'<>]*)*)>/gu;
 const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g;
 const SAFE_ID = /^[\p{L}\p{N}_.:-]{1,80}$/u;
 
@@ -24,7 +25,7 @@ function tagId(attributes) {
 
 function scanTags(source, ranges) {
   const tokens = [];
-  for (const match of source.matchAll(HTML_TAG)) {
+  for (const match of source.matchAll(REPLY_TAG_RE)) {
     const [text, slash, rawName, attributes] = match;
     const name = rawName.toLowerCase();
     if (VOID_TAGS.has(name) || isIndexProtected(ranges, match.index)) continue;
@@ -86,13 +87,13 @@ function makeRule(node, depth) {
   };
 }
 
-function printRule(rule, depth = 0, showTitles = false) {
+function printRule(rule, depth = 0, showTitles = false, parent = '') {
   const indent = '  '.repeat(depth);
   const open = indent + openTag(rule);
   const close = closeTag(rule);
   return rule.children.length
-    ? [open, ...rule.children.map(child => printRule(child, depth + 1, showTitles)), indent + close].join('\n')
-    : open + (showTitles && rule.name === 'summary' ? '标题（可变）' : '') + close;
+    ? [open, ...rule.children.map(child => printRule(child, depth + 1, showTitles, rule.name)), indent + close].join('\n')
+    : open + (showTitles && parent === 'details' && rule.name === 'summary' ? '标题（可变）' : '') + close;
 }
 
 function checkSiblingOrder(rules) {
@@ -162,6 +163,94 @@ export function parseTagLayout(value) {
   } catch (error) {
     return { ok: false, error: error.message };
   }
+}
+
+// Recognition only copies structural tokens. The reply is never used as a
+// draft, and display text, examples in code and arbitrary attributes stay out.
+const NON_BLOCKS = new Set(('a b i u em strong s del span mark small sub sup font ruby rt rp ' +
+  'img style script textarea button input label svg audio video iframe think thinking').split(' '));
+
+export function detectReplyLayout(source, { bodyOpen = '', ignore = [] } = {}) {
+  const fail = error => ({ ok: false, error });
+  if (typeof source !== 'string' || !source.trim()) return fail('还没有可识别的 AI 回复。');
+  if (source.length > MAX_EXAMPLE_LENGTH) return fail('回复超过 24,000 字符，请在手动编辑里粘贴需要的片段。');
+  const { tokens } = scanExample(source);
+  if (tokens.length > MAX_PAIRS * 2) return fail('标签超过 80 对，请在手动编辑里粘贴需要的片段。');
+  const tree = readTagTree(tokens, source.length);
+  if (tree.unpaired) return fail(parseTagLayout(source).error || '有标签未配对，请手动检查。');
+  const skip = new Set([...NON_BLOCKS, ...ignore.map(normalizeReasoningTagName)]);
+  const roots = tree.roots.filter(n => !skip.has(n.open.name));
+  const preferred = /^<([^<>\s]+)>$/.exec(bodyOpen.trim())?.[1].toLowerCase();
+  const body = roots.find(node => node.open.name === preferred)
+    ?? roots.find(node => ['content', 'body', 'story', '正文', 'main'].includes(node.open.name))
+    ?? (roots.length === 1 && !['details', 'summary'].includes(roots[0].open.name)
+      && roots[0].children.length ? roots[0] : null);
+  if (!body || body !== roots[0]) return fail('无法确定正文范围。请检查档案的正文标记，或手动粘贴示例。');
+  const strip = (node, depth) => {
+    if (skip.has(node.open.name)) return '';
+    if (depth > MAX_DEPTH) throw new Error('标签嵌套超过 10 层，请先简化示例。');
+    return openTag(node.open) + node.children.map(child => strip(child, depth + 1)).join('') + closeTag(node.open);
+  };
+  let minimal;
+  try { minimal = roots.map(node => strip(node, 1)).join('\n'); }
+  catch (error) { return fail(error.message); }
+  const result = parseTagLayout(minimal);
+  if (!result.ok) return result;
+  if (!result.layout.inside.length && !result.layout.outside.length) {
+    return fail('正文里没有找到成对的结构块。');
+  }
+  return result;
+}
+
+// Make a separate sortable list per parent. Older layouts cannot distinguish
+// repeated siblings with the same name/id. Keep them in one stable group.
+export function layoutGroups(source) {
+  const parsed = parseTagLayout(source);
+  if (!parsed.ok || !parsed.layout) return [];
+  const [body, ...outside] = readTagTree(scanExample(source).tokens, source.length).roots;
+  const groups = [];
+  function visit(nodes, label, depth) {
+    const items = [];
+    for (const node of nodes) {
+      if (isDetailsTitle(node) || NON_BLOCKS.has(node.open.name)) continue;
+      const last = items.at(-1);
+      const item = last && keyOf(last) === keyOf(node.open) ? last : {
+        name: node.open.name, id: node.open.id, count: 0, ranges: [],
+        children: node.children.filter(child => !isDetailsTitle(child)).map(child => child.open.name),
+      };
+      if (item !== last) items.push(item);
+      item.count++;
+      item.ranges.push({ start: node.open.start, end: node.close.end });
+    }
+    if (!items.length) return;
+    if (!depth || items.length > 1) groups.push({ label, depth, items });
+    for (const node of nodes) {
+      if (!node.children.length || !items.some(item => item.count === 1 && keyOf(item) === keyOf(node.open))) continue;
+      visit(node.children, label + ' / ' + openTag(node.open), depth + 1);
+    }
+  }
+  visit(body.children, '正文内 · ' + openTag(body.open), 0);
+  visit(outside, '正文后', 0);
+  return groups;
+}
+
+export function moveLayoutGroup(source, group, from, to) {
+  const items = layoutGroups(source)[group]?.items;
+  if (![group, from, to].every(Number.isInteger) || !items?.[from] || !items[to] || from === to) {
+    return { ok: false, error: '只能在同一组里移动到另一个位置。' };
+  }
+  const slots = items.flatMap(item => item.ranges);
+  items.splice(to, 0, ...items.splice(from, 1));
+  const order = items.flatMap(item => item.ranges);
+  let cursor = 0;
+  let text = '';
+  for (const [index, slot] of slots.entries()) {
+    text += source.slice(cursor, slot.start) + source.slice(order[index].start, order[index].end);
+    cursor = slot.end;
+  }
+  text += source.slice(cursor);
+  const checked = parseTagLayout(text);
+  return checked.ok ? { ok: true, text } : checked;
 }
 
 // Format the draft, not its saved rule. Keep original tag spelling, quoted
@@ -321,6 +410,10 @@ function findMissingOpener(source, state, orphan) {
   return { position: start + (gap.match(/^\s*/)?.[0].length ?? 0), rule, opening: true };
 }
 
+function isDetailsTitle(node) {
+  return node.open.name === 'summary' && node.parent?.open.name === 'details';
+}
+
 function findMissingCloser(source, state, node) {
   let end = node.limit;
   let lastChildEnd = node.open.end;
@@ -347,7 +440,7 @@ function findMissingCloser(source, state, node) {
       if (marker && marker.start >= lastChildEnd) end = Math.min(end, marker.start);
     }
   }
-  if (node.rule.name === 'summary') {
+  if (isDetailsTitle(node)) {
     const title = source.slice(node.open.end, end);
     const textStart = title.search(/\S/);
     const lineEnd = textStart < 0 ? -1 : title.indexOf('\n', textStart);
@@ -355,7 +448,7 @@ function findMissingCloser(source, state, node) {
   }
   if (end < lastChildEnd) return null;
   const text = source.slice(node.open.end, end).trimEnd();
-  const position = node.rule.name === 'summary' ? node.open.end + text.length : end;
+  const position = isDetailsTitle(node) ? node.open.end + text.length : end;
   return { position, rule: node.rule, opening: false };
 }
 

@@ -49,7 +49,7 @@ test('each setting has a unique id and the in-panel release notes contain just t
     for (const referenced of value.split(' ')) assert.ok(ids.includes(referenced), referenced);
   }
   const releases = template.split('id="rl-release-notes"')[1].split('</details>')[0];
-  assert.deepEqual([...releases.matchAll(/<h4>([.\d]+)<\/h4>/g)].map(match => match[1]), ['2.0.0','1.4.18']);
+  assert.deepEqual([...releases.matchAll(/<h4>([.\d]+)<\/h4>/g)].map(match => match[1]), ['2.1.0','2.0.0']);
 });
 
 test('complete example includes nested titles and two real time markers, while only rules persist', () => {

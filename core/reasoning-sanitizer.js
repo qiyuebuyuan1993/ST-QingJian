@@ -1,9 +1,8 @@
 // Pure cleanup of the reasoning tags selected in a reply profile.
-import { findHtmlCommentRanges, findMatchesOutsideRanges, findProtectedRanges, removeRanges } from './text-scan.js';
+import { findHtmlCommentRanges, findMatchesOutsideRanges, findProtectedRanges, removeRanges, REPLY_TAG_RE } from './text-scan.js';
 
 export const DEFAULT_REASONING_BLOCK_TAGS = Object.freeze(['think', 'thinking']);
 const TAG_NAME_RE = /^[\p{L}][\p{L}\p{N}_.:~-]{0,59}$/u;
-const REASONING_TAG_RE = /<(\/?)([\p{L}][\p{L}\p{N}_.:~-]*)(?=[\s/>])([^"'<>]*(?:(?:"[^"]*"|'[^']*')[^"'<>]*)*)>/gu;
 const CLEAR_ANCHOR_RE = /<content\b[^>]*>|<!--\s*SDC-start\b/gi;
 
 export function normalizeReasoningTagName(value) {
@@ -30,7 +29,7 @@ function analyzeTokens(text, blockTags, tagsOnly) {
   const tokens = [];
   const stripTags = [];
   const quotedTagRanges = [];
-  for (const match of findMatchesOutsideRanges(text, REASONING_TAG_RE, [...ranges, ...comments])) {
+  for (const match of findMatchesOutsideRanges(text, REPLY_TAG_RE, [...ranges, ...comments])) {
     const [, closing, rawName, attributes] = match;
     const tag = rawName.toLowerCase();
     if (attributes.includes('<')) quotedTagRanges.push({ start: match.index, end: match.index + match[0].length });

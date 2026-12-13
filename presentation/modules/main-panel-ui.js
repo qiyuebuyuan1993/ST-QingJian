@@ -89,6 +89,33 @@ export function installDrawerLauncher(target) {
   return true;
 }
 
+function setupTabs(root) {
+  const bar = root.querySelector('.rl-tabs');
+  if (!bar) return;
+  const tabs = [...bar.querySelectorAll('[role="tab"]')];
+  const select = tab => {
+    for (const item of tabs) {
+      const active = item === tab;
+      item.setAttribute('aria-selected', String(active));
+      item.tabIndex = active ? 0 : -1;
+      root.querySelector('#' + item.getAttribute('aria-controls')).hidden = !active;
+    }
+    root.querySelector('#rl-profile-bar').hidden = tab.id === 'rl-tab-more';
+    root.scrollTop = 0;
+  };
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', event => {
+      const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
+      if (next == null) return;
+      event.preventDefault();
+      const target = tabs[(next + tabs.length) % tabs.length];
+      select(target);
+      target.focus();
+    });
+  });
+}
+
 /**
  * @param {Object} options
  * @param {string} options.settingsHtml rendered settings template
@@ -134,7 +161,10 @@ export function setupMainPanel({
       </div>
     `;
     const body = overlay.querySelector('#rl-main-panel-body');
-    if (body) body.innerHTML = settingsHtml || '';
+    if (body) {
+      body.innerHTML = settingsHtml || '';
+      setupTabs(body);
+    }
     document.body.appendChild(overlay);
   }
 

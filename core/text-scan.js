@@ -1,6 +1,10 @@
 // 纯文本扫描工具：识别代码围栏/行内代码保护区域，并在保护区域外查找标记。
 // 不依赖宿主，供推理块清理与 SDC 结构修复共用，避免“演示代码被当成真实标签”。
 
+// Both layout and reasoning must recognize the same tag boundaries, including
+// custom names ending in ~ and quoted attributes containing angle brackets.
+export const REPLY_TAG_RE = /<(\/?)([\p{L}][\p{L}\p{N}_.:~-]*)(?=[\s/>])([^"'<>]*(?:(?:"[^"]*"|'[^']*')[^"'<>]*)*)>/gu;
+
 function lineOffsets(text) {
   const lines = [];
   let start = 0;

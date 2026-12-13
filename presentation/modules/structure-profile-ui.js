@@ -9,7 +9,8 @@ import {
   readStructureProfiles,
   validateStructureProfile,
 } from '../../core/structure-profiles.js';
-import { formatTagLayoutForEditor, parseTagLayout, indentTagExample, insertLayoutPart } from '../../core/tag-layout.js';
+import { detectReplyLayout, formatTagLayoutForEditor, parseTagLayout, indentTagExample, insertLayoutPart } from '../../core/tag-layout.js';
+import { createLayoutOrder } from './layout-order-ui.js';
 import { DEFAULT_REASONING_BLOCK_TAGS } from '../../core/reasoning-sanitizer.js';
 
 function nowId(prefix = 'custom') {
@@ -76,7 +77,10 @@ export class StructureProfileUI {
     this.initialized = true;
     this.getSettings = options.getSettings || this.getSettings;
     this.persistProfiles = options.persistProfiles || this.persistProfiles;
+    this.order = createLayoutOrder(field('order-list'), field('layout'), field('order-status'), field('order-hint'));
     const actions = {
+      detect: () => this.detectLayout(options.readReply?.()),
+      try: () => this.detectLayout({ text: '<content><状态栏></状态栏><内心独白></内心独白><选项></选项></content>' }),
       new: () => this.beginDraft(false),
       copy: () => this.beginDraft(true),
       remove: () => this.removeCurrent(),
@@ -141,7 +145,7 @@ export class StructureProfileUI {
     const name = profileLabel(active);
     field('state').textContent = this.dirty
       ? '草稿未保存。修复仍使用「' + name + '」的已保存内容。'
-      : '选好即生效。第一次使用可保留默认档案。';
+      : '';
     field('remove').disabled = !saved || this.profiles.length <= 1;
     field('remove').title = !saved ? '新档案请点放弃草稿' : this.profiles.length <= 1 ? '至少保留一个档案' : '';
     field('discard').disabled = !this.dirty;
@@ -219,8 +223,6 @@ export class StructureProfileUI {
     this.renderBlocks(draft);
     this.updateTimeVisibility();
     this.updateLayoutVisibility();
-    const layoutSection = document.getElementById('rl-profile-layout-section');
-    if (layoutSection && draft.layout) layoutSection.open = true;
     this.refreshState();
   }
 
@@ -288,6 +290,21 @@ export class StructureProfileUI {
     }
   }
 
+  detectLayout(reply) {
+    if (reply?.error) return this.order.announce(reply.error, true);
+    const input = field('layout');
+    const result = detectReplyLayout(reply?.text, {
+      bodyOpen: parseTagLayout(input.value).layout?.body.open || field('body-open').value,
+      ignore: splitTagList(field('reasoning-blocks').value),
+    });
+    if (!result.ok) return this.order.announce(result.error, true);
+    if (this.dirty && input.value.trim() && !window.confirm('用识别到的标签顺序替换当前排版草稿？其他档案设置会保留。')) return;
+    input.value = result.text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const count = result.layout.inside.length + result.layout.outside.length;
+    this.order.announce('已填入 ' + count + ' 个顶层标签块。');
+  }
+
   editLayout(action) {
     const input = field('layout');
     const mode = field('time-mode');
@@ -315,8 +332,10 @@ export class StructureProfileUI {
 
   updateLayoutVisibility(detectTime = true) {
     const input = field('layout');
+    this.order?.render();
     const active = !!input.value.trim();
     field('example').disabled = active;
+    field('try').hidden = active;
     field('legacy-body').hidden = active;
     field('legacy-blocks').hidden = active;
     const { ok, layout, error } = parseTagLayout(input.value);
@@ -395,13 +414,13 @@ export class StructureProfileUI {
       return;
     }
     this.openDraft(id);
-    if (this.dirty) field('editor').open = true;
+    if (this.dirty) document.getElementById('rl-tab-order')?.click();
   }
 
   async persist(profiles, activeId) {
     const result = await this.persistProfiles(profiles, activeId);
     if (!result?.ok) {
-      field('editor').open = true;
+      document.getElementById('rl-tab-order')?.click();
       this.setMessage(result?.warnings?.join(' ') || '没有保存成功，草稿已保留。', true);
       return false;
     }
@@ -420,6 +439,7 @@ export class StructureProfileUI {
     const next = copy ? { ...this.currentDraft, id, name, builtin: false } : createBlankProfile({ id, name });
     this.drafts.set(id, next);
     this.openDraft(id);
+    field('manage').open = true;
     field('name').select();
   }
 
@@ -478,12 +498,16 @@ export class StructureProfileUI {
     const checked = validateStructureProfile(draft);
     if (this.profiles.some(item => item.id !== draft.id && (item.name === draft.name || profileLabel(item) === profileLabel(draft)))) {
       this.setMessage('已有同名档案，请换个名字再保存。', true);
+      field('manage').open = true;
       field('name').focus();
       return;
     }
     if (!checked.ok) {
       this.setMessage(checked.error, true);
-      if (!draft.name) field('name').focus();
+      if (!draft.name) {
+        field('manage').open = true;
+        field('name').focus();
+      }
       else if (!parseTagLayout(draft.layout).ok) {
         field('layout-section').open = true;
         field('layout').focus();
@@ -502,7 +526,9 @@ export class StructureProfileUI {
     if (!await this.persist([...next.values()], draft.id)) return;
     this.drafts.delete(draft.id);
     this.openDraft(draft.id);
-    this.setMessage('已保存并使用「' + profileLabel(checked.profile) + '」。');
+    const enableOrder = checked.profile.layout && !document.getElementById('rl-repair-details-order')?.checked;
+    this.setMessage('已保存并使用「' + profileLabel(checked.profile) + '」。' +
+      (enableOrder ? '回到「整理回复」勾选「按档案排列标签块」后生效。' : ''));
   }
 
   discardDraft() {

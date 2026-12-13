@@ -1,10 +1,10 @@
-// 清笺 · 回复整理 2.0.0 — based on Response Linter by shin/il1umi.
+// 清笺 · 回复整理 2.1.0 — based on Response Linter by shin/il1umi.
 // Modified by qiyuebuyuan1993 on 2026-12-14. See README.md and LICENSE.
 // Only the three structure-repair features, editable reply-structure profiles,
 // calendar awareness, Quick Reply/wand/drawer entry points and manual/auto
 // repair/undo are active. Legacy generic validation rules are archived inertly
 // and never loaded into an executor.
-import { getFreshContext } from './core/host-context.js';
+import { getFreshContext, hasValidSwipe, isStreamingContext, latestAIEntry, messageContent } from './core/host-context.js';
 import { describeCalendar } from './core/calendar-engine.js';
 import { defaultSettings, restoreSettings } from './core/settings-bootstrap.js';
 import {
@@ -563,6 +563,14 @@ function setupLaunchers(settingsHtml, setupDiagnosticsUI) {
   structureProfileUI.initialize({
     getSettings: getCurrentSettingsObject,
     persistProfiles: persistStructureProfiles,
+    readReply() {
+      const ctx = getFreshContext();
+      if (isStreamingContext(ctx)) return { error: '请等回复生成结束再识别。' };
+      const current = latestAIEntry(ctx)?.message;
+      if (!current) return { error: '尚无 AI 回复，可以手动填入示例。' };
+      if (!hasValidSwipe(current)) return { error: '候选还没切换完成，请稍后再试。' };
+      return { text: messageContent(current) };
+    },
   });
   const target = $('#extensions_settings2').length ? $('#extensions_settings2') : $('#extensions_settings');
   if (target?.length) installDrawerLauncher(target[0]);
@@ -623,9 +631,9 @@ async function showStructureConfirmation(detail) {
   const warnings = Array.isArray(detail.warnings) ? detail.warnings : [];
   const preview = String(detail.newContent ?? '');
   const strategyNames = {
-    'remove-leaked-reasoning': '清理泄漏的推理块',
-    'sdc-content-boundary': '修复正文和时间标记',
-    'details-outside-content-order': '整理折叠块和状态栏',
+    'remove-leaked-reasoning': '清理推理泄漏',
+    'sdc-content-boundary': '补齐正文与时间',
+    'details-outside-content-order': '按档案排列标签块',
   };
   const strategyLabel = String(detail.strategy || '').split(' | ').map(name => strategyNames[name] || name).join('、') || '结构修复';
   const warningHtml = warnings.length
@@ -693,11 +701,24 @@ function setupEventHandlers() {
     settings.panelTheme = theme;
     persistPreferences(settings);
   });
+  $('#rl-begin-preview').on('click', () => {
+    $('#rl-enabled').prop('checked', true);
+    $('#rl-auto-fix').prop('checked', false);
+    $('#rl-default-auto-fix-action').val('preview');
+    if (!document.querySelector('#rl-home .rl-choice input:checked')) {
+      $('#rl-remove-leaked-reasoning').prop('checked', true);
+    }
+    saveSettings();
+    const button = document.getElementById('rl-manual-fix');
+    if (!button.hidden && !button.disabled && getCurrentSettingsObject().defaultAutoFixAction === 'preview') button.click();
+  });
   $('#rl-repair-first').on('click', () => {
+    if (!window.confirm('开启后，每条新回复都会直接修复原文，直到你关闭自动检查。清笺会清理泄漏的推理，并应用已选项目。确认开启？')) return;
     $('#rl-enabled, #rl-auto-fix, #rl-remove-leaked-reasoning').prop('checked', true);
     $('#rl-default-auto-fix-action').val('apply');
     $('#rl-write-scope').val('auto');
     saveSettings();
+    document.getElementById('rl-tab-home')?.click();
   });
   $('#rl-enabled, #rl-auto-fix, #rl-default-auto-fix-action, #rl-write-scope, #rl-remove-leaked-reasoning, #rl-repair-sdc-boundary, #rl-repair-details-order').on('change', saveSettings);
 
@@ -854,9 +875,9 @@ async function initialize() {
     syncSettings();
     if (!loadedSettings) setTimeout(syncSettings, 5000);
 
-    window.ResponseLinter.version = '2.0.0';
+    window.ResponseLinter.version = '2.1.0';
     window.ResponseLinter.backendController = backendController;
-    console.info('[ST-QingJian] 2.0.0 初始化完成');
+    console.info('[ST-QingJian] 2.1.0 初始化完成');
   } catch (error) {
     console.error('[ST-QingJian] 扩展初始化失败:', error);
     showSettingsToast('error', '清笺加载失败');
@@ -866,6 +887,6 @@ async function initialize() {
 
 if (!window.STQingJian && !skipLegacy()) {
   window.STQingJian = {};
-  console.info('[ST-QingJian] 2.0.0 index loaded');
+  console.info('[ST-QingJian] 2.1.0 index loaded');
   jQuery(initialize);
 }

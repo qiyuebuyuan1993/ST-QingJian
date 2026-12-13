@@ -45,6 +45,17 @@ export function findMessage(ctx, messageId) {
   };
 }
 
+// Both the layout editor and manual repair must pick the same visible reply.
+export function latestAIEntry(ctx) {
+  const chat = ctx?.chat;
+  if (!Array.isArray(chat)) return null;
+  for (let index = chat.length - 1; index >= 0; index--) {
+    const message = chat[index];
+    if (message && !message.is_user && !message.is_system) return { message, index };
+  }
+  return null;
+}
+
 export function messageContent(message) {
   return message?.extra?.display_text ?? message?.mes ?? '';
 }
