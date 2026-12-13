@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { getMessageWriteCoordinator } from '../core/messageWriteCoordinator.js';
 import { messageModifier } from '../core/message-modifier.js';
 import { ensureRepairLifecycle } from '../core/repair-lifecycle.js';
+import { getDiagnostics } from '../core/diagnostics.js';
 
 const raw = '<think>private</think><content>Very good.</content>';
 const clean = '<content>Very good.</content>';
@@ -290,20 +291,43 @@ test('the next generation lets the previous memory write finish without owning t
   await events.emit('GENERATION_STOPPED');
 });
 
-test('a stuck memory check releases generation within one second and never changes the prior message', async t => {
+const memoryWaits = () => getDiagnostics().records.filter(row => row.event === 'memory.wait');
+
+test('a slow memory writer can finish after the first second without holding up the rest of the three seconds', async t => {
+  const { events } = await completedTurn();
+  let writing = true;
+  globalThis.qqj_v3_public_bridge_v1.getStudioRewriteBlocker = () => writing ? 'busy' : '';
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const next = events.emit('GENERATION_STARTED', 'normal', {}, false);
+  let released = false;
+  next.then(() => { released = true; });
+  t.mock.timers.tick(2600);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(released, false);
+  writing = false;
+  t.mock.timers.tick(100);
+  await next;
+  assert.equal(memoryWaits().at(-1).reason, 'released');
+  await events.emit('GENERATION_STOPPED');
+});
+
+test('a stuck memory check releases generation at three seconds and never changes the prior message', async t => {
   const { events, reply } = await completedTurn();
   let checks = 0;
   globalThis.qqj_v3_public_bridge_v1.getStudioRewriteBlocker = () => { checks++; return 'busy'; };
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  t.mock.method(performance, 'now', () => Date.now());
   const next = events.emit('GENERATION_STARTED', 'normal', {}, false);
   assert.equal(checks, 1);
   let released = false;
   next.then(() => { released = true; });
-  t.mock.timers.tick(550);
+  t.mock.timers.tick(2999);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(released, false, 'a slow previous commit can still be in progress');
-  t.mock.timers.tick(450);
+  t.mock.timers.tick(1);
   await next;
+  assert.equal(memoryWaits().at(-1).reason, 'limit');
+  assert.equal(memoryWaits().at(-1).durationMs, 3000);
   const done = checks;
   t.mock.timers.tick(1000);
   assert.equal(checks, done);
@@ -311,7 +335,44 @@ test('a stuck memory check releases generation within one second and never chang
   await events.emit('GENERATION_STOPPED');
 });
 
-for (const action of ['disable', 'navigation', 'abort', 'edit']) {
+test('a throttled timer resuming past the deadline never queries the memory bridge again', async t => {
+  const { events } = await completedTurn();
+  let time = 0;
+  let checks = 0;
+  const bridge = globalThis.qqj_v3_public_bridge_v1;
+  bridge.getStudioRewriteBlocker = () => ++checks === 1 ? 'busy' : '';
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(performance, 'now', () => time);
+  const next = events.emit('GENERATION_STARTED', 'normal', {}, false);
+  time = 4200;
+  t.mock.timers.tick(25);
+  await next;
+  assert.equal(checks, 1);
+  assert.equal(memoryWaits().at(-1).reason, 'limit');
+  await events.emit('GENERATION_STOPPED');
+});
+
+test('an abort inside the busy check releases the host once with no new timer', async t => {
+  const { events } = await completedTurn();
+  const controller = new AbortController();
+  let checks = 0;
+  globalThis.qqj_v3_public_bridge_v1.getStudioRewriteBlocker = () => {
+    if (++checks === 2) controller.abort();
+    return 'busy';
+  };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const count = memoryWaits().length;
+  const next = events.emit('GENERATION_STARTED', 'normal', { signal: controller.signal }, false);
+  t.mock.timers.tick(25);
+  await next;
+  t.mock.timers.tick(4000);
+  assert.equal(checks, 2);
+  assert.equal(memoryWaits().length, count + 1);
+  assert.equal(memoryWaits().at(-1).reason, 'cancelled');
+  await events.emit('GENERATION_STOPPED');
+});
+
+for (const action of ['disable', 'navigation', 'abort', 'edit', 'swipe', 'stop']) {
   test('an interrupted memory wait releases the next generation immediately on ' + action, async t => {
     const { events, reply, settings } = await completedTurn();
     const abort = new AbortController();
@@ -320,14 +381,59 @@ for (const action of ['disable', 'navigation', 'abort', 'edit']) {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
     const next = events.emit('GENERATION_STARTED', 'normal', { signal: abort.signal }, false);
     assert.equal(checks, 1);
+    if (action === 'swipe') await events.emit('MESSAGE_SWIPED', 0);
+    if (action === 'stop') await events.emit('GENERATION_STOPPED');
     if (action === 'disable') { settings.autoFix = false; ensureRepairLifecycle(() => settings); }
     if (action === 'navigation') await events.emit('CHAT_CHANGED');
     if (action === 'abort') abort.abort();
     if (action === 'edit') { reply.mes = 'Edited'; await events.emit('MESSAGE_EDITED', 0); }
     await next;
-    t.mock.timers.tick(500);
+    const count = memoryWaits().length;
+    assert.equal(memoryWaits().at(-1).reason, 'cancelled');
+    t.mock.timers.tick(3500);
+    assert.equal(memoryWaits().length, count);
     assert.equal(checks, 1);
     assert.equal(reply.mes, action === 'edit' ? 'Edited' : clean);
+    await events.emit('GENERATION_STOPPED');
+  });
+}
+
+for (const reason of ['idle', 'no_probe', 'probe_error', 'not_ready', 'disabled', 'no_bridge']) {
+  test('memory check immediately reports ' + reason + ' without exposing private text', async t => {
+    const { events } = await completedTurn();
+    const bridge = globalThis.qqj_v3_public_bridge_v1;
+    if (reason === 'no_bridge') delete globalThis.qqj_v3_public_bridge_v1;
+    if (reason === 'idle') bridge.getStudioRewriteBlocker = () => '';
+    if (reason === 'probe_error') bridge.getStudioRewriteBlocker = () => { throw new Error('private-probe-detail'); };
+    if (reason === 'disabled' || reason === 'not_ready') bridge.getStatus = () => ({ status: reason.replace('_', '-') });
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const count = memoryWaits().length;
+    await events.emit('GENERATION_STARTED', 'normal', {}, false);
+    const rows = memoryWaits();
+    assert.equal(rows.length, count + 1);
+    assert.equal(rows.at(-1).reason, reason);
+    assert.doesNotMatch(JSON.stringify(rows.at(-1)), /private|Very good/);
+    await events.emit('GENERATION_STOPPED');
+  });
+}
+
+for (const reason of ['no_probe', 'not_ready', 'probe_error', 'cancelled']) {
+  test('a memory check interrupted by ' + reason + ' is not reported as a completed write', async t => {
+    const { events, ctx } = await completedTurn();
+    const bridge = globalThis.qqj_v3_public_bridge_v1;
+    bridge.getStudioRewriteBlocker = () => 'private-busy-reason';
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const next = events.emit('GENERATION_STARTED', 'normal', {}, false);
+    t.mock.timers.tick(1350);
+    if (reason === 'no_probe') bridge.getStudioRewriteBlocker = () => undefined;
+    if (reason === 'not_ready') bridge.getStatus = () => ({ status: 'not-ready' });
+    if (reason === 'probe_error') bridge.getStatus = () => { throw new Error('private-failure'); };
+    if (reason === 'cancelled') ctx.chatId = 'another';
+    t.mock.timers.tick(100);
+    await next;
+    const row = memoryWaits().at(-1);
+    assert.equal(row.reason, reason);
+    assert.doesNotMatch(JSON.stringify(row), /private|Very good/);
     await events.emit('GENERATION_STOPPED');
   });
 }
