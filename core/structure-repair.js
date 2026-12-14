@@ -841,14 +841,15 @@ function repairWithTagLayout(source, profile, layout, options) {
   }
   const apply = crossBoundary => {
     const { state, ...trailing } = repairLayoutBlocks(source, layout, { readAnchors, enabled, crossBoundary });
-    const boundary = boundaryEnabled ? repairExampleBoundary(trailing.content, profile, state, options) : null;
+    const boundary = boundaryEnabled && !state.ambiguousBoundary
+      ? repairExampleBoundary(trailing.content, profile, state, options) : null;
     return { trailing, boundary, state };
   };
   const combined = boundaryEnabled && enabled;
   let { trailing, boundary, state } = apply(combined);
   // If an existing time or body boundary could not be repaired, keep any
   // pairing and ordering that can be applied within the original regions.
-  if (combined && boundary.warnings.length && trailing.repairs.includes('reordered-blocks')) {
+  if (combined && boundary?.warnings.length && trailing.repairs.includes('reordered-blocks')) {
     if (boundary.changed) {
       state = repairLayoutBlocks(boundary.content, layout, { readAnchors, enabled: false }).state;
     }
@@ -878,8 +879,11 @@ function repairWithTagLayout(source, profile, layout, options) {
 export function repairWithProfile(content, profile, options = {}) {
   const source = typeof content === 'string' ? content : String(content ?? '');
   if (profile?.layout) {
-    const parsed = parseTagLayout(profile.layout);
-    if (parsed.ok && parsed.layout) return repairWithTagLayout(source, profile, parsed.layout, options);
+    const parsed = parseTagLayout(profile.layout, profile.foldKeys);
+    if (parsed.ok && parsed.layout) {
+      parsed.layout.ignored = new Set(profile.reasoning?.blocks ?? []);
+      return repairWithTagLayout(source, profile, parsed.layout, options);
+    }
   }
   let current = source;
   const warnings = [];

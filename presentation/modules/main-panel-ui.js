@@ -89,7 +89,7 @@ export function installDrawerLauncher(target) {
   return true;
 }
 
-function setupTabs(root) {
+function setupTabs(root, onOrderOpen) {
   const bar = root.querySelector('.rl-tabs');
   if (!bar) return;
   const tabs = [...bar.querySelectorAll('[role="tab"]')];
@@ -102,6 +102,7 @@ function setupTabs(root) {
     }
     root.querySelector('#rl-profile-bar').hidden = tab.id === 'rl-tab-more';
     root.scrollTop = 0;
+    if (tab.id === 'rl-tab-order') onOrderOpen();
   };
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => select(tab));
@@ -130,6 +131,7 @@ function sizePanelFromHome(overlay) {
  * @param {Object} options
  * @param {string} options.settingsHtml rendered settings template
  * @param {Function} options.onOpen
+ * @param {Function} options.onOrderOpen
  * @param {Function} options.onClose
  * @param {Function} options.onQrRestore
  * @param {Function} options.onStatusText
@@ -137,6 +139,7 @@ function sizePanelFromHome(overlay) {
 export function setupMainPanel({
   settingsHtml,
   onOpen = () => {},
+  onOrderOpen = () => {},
   onClose = () => {},
   onQrRestore = () => {},
   onStatusText,
@@ -173,7 +176,7 @@ export function setupMainPanel({
     const body = overlay.querySelector('#rl-main-panel-body');
     if (body) {
       body.innerHTML = settingsHtml || '';
-      setupTabs(body);
+      setupTabs(body, onOrderOpen);
     }
     document.body.appendChild(overlay);
   }

@@ -3,6 +3,7 @@ import {
   findProtectedRanges,
   isIndexProtected,
   mergeRanges,
+  removeRanges,
   REPLY_TAG_RE,
 } from './text-scan.js';
 import { normalizeReasoningTagName } from './reasoning-sanitizer.js';
@@ -102,7 +103,7 @@ function checkSiblingOrder(rules) {
     const rule = rules[index];
     const key = keyOf(rule);
     const lastIndex = positions.get(key);
-    if (lastIndex != null && (lastIndex !== index - 1 ||
+    if (rule.name !== 'details' && lastIndex != null && (lastIndex !== index - 1 ||
         JSON.stringify(rules[lastIndex].children) !== JSON.stringify(rule.children))) {
       throw new Error('同一层的 ' + openTag(rule) + ' 无法按结构区分。请使用不同外层标签或不同 id。');
     }
@@ -118,7 +119,30 @@ function scanExample(value) {
   return { tokens, comments, protectedRanges };
 }
 
-export function parseTagLayout(value) {
+// A key belongs to a fold's position in the saved tree, never to a tag in
+// the message. Older profiles have no keys and keep their occurrence order.
+function bindFoldKeys(layout, keys) {
+  if (keys == null) return;
+  let index = 0;
+  const visit = rules => {
+    for (const rule of rules) {
+      if (rule.name === 'details') {
+        if (keys[index]) rule.foldKey = keys[index];
+        index++;
+      }
+      visit(rule.children);
+    }
+  };
+  if (Array.isArray(keys) && keys.length <= MAX_PAIRS &&
+      keys.every(key => typeof key === 'string' && /^(?:[a-f0-9]{16})?$/.test(key))) {
+    visit(layout.inside);
+    visit(layout.outside);
+    if (index === keys.length) return;
+  }
+  throw new Error('折叠块与保存的标题指纹不匹配，请重新识别。');
+}
+
+export function parseTagLayout(value, foldKeys) {
   if (value == null || (typeof value === 'string' && !value.trim())) return { ok: true, text: '', layout: null };
   if (typeof value !== 'string' || value.length > MAX_EXAMPLE_LENGTH) {
     return { ok: false, error: '标签排列示例最多 ' + MAX_EXAMPLE_LENGTH + ' 个字符。' };
@@ -143,42 +167,98 @@ export function parseTagLayout(value) {
       throw new Error('正文标签 ' + openTag(body) + ' 在示例里只能出现一组。');
     }
     const outsideKeys = new Set(outside.map(keyOf));
-    if (body.children.some(rule => outsideKeys.has(keyOf(rule)))) {
+    if (body.children.some(rule => rule.name !== 'details' && outsideKeys.has(keyOf(rule)))) {
       throw new Error('正文内外有无法区分的同名结构块。请使用不同外层标签或不同 id。');
     }
     checkSiblingOrder(body.children);
     checkSiblingOrder(outside);
     const sdc = direction => comments.some(range => !isIndexProtected(protectedRanges, range.start) &&
       new RegExp('^<!--\\s*SDC-' + direction + '\\b', 'i').test(value.slice(range.start, range.end)));
-    return {
-      ok: true,
-      text: [body, ...outside].map(rule => printRule(rule)).join('\n'),
-      layout: {
-        body: { open: openTag(body), close: closeTag(body) },
-        inside: body.children,
-        outside,
-        hasSdc: sdc('start') && sdc('end'),
-      },
+    const layout = {
+      body: { open: openTag(body), close: closeTag(body) },
+      inside: body.children,
+      outside,
+      hasSdc: sdc('start') && sdc('end'),
     };
+    bindFoldKeys(layout, foldKeys);
+    return { ok: true, text: [body, ...outside].map(rule => printRule(rule)).join('\n'), layout };
   } catch (error) {
     return { ok: false, error: error.message };
   }
 }
 
-// Recognition only copies structural tokens. The reply is never used as a
-// draft, and display text, examples in code and arbitrary attributes stay out.
-const NON_BLOCKS = new Set(('a b i u em strong s del span mark small sub sup font ruby rt rp ' +
-  'img style script textarea button input label svg audio video iframe think thinking').split(' '));
+// Only structural tokens enter the draft. Fold captions are opt-in, transient
+// UI data, kept separate even when the user edits or exports the profile.
+const INLINE_TEXT = new Set('a b i u em strong s del span mark small sub sup font ruby rt rp'.split(' '));
+const HIDDEN_BLOCKS = new Set('img style script textarea button input label svg audio video iframe think thinking'.split(' '));
+const NON_BLOCKS = new Set([...INLINE_TEXT, ...HIDDEN_BLOCKS]);
 
-export function detectReplyLayout(source, { bodyOpen = '', ignore = [] } = {}) {
+// Read plain text from the direct summary. A nested fold, code example,
+// comment or reasoning block must never supply its parent's caption.
+function foldText(source, node, hidden, ignored) {
+  if (!node?.close) return '';
+  const start = node.open.end, end = node.close.start;
+  const skip = hidden.filter(r => r.start < end && r.end > start);
+  function visit(parent, depth = 0) {
+    if (depth > MAX_DEPTH) return false;
+    for (const child of parent.children) {
+      if (!child.close) return false;
+      const name = child.open.name;
+      if (name === 'details' || name === 'summary' || ignored?.has(name) || HIDDEN_BLOCKS.has(name)) {
+        skip.push({ start: child.open.start, end: child.close.end });
+      } else if (!visit(child, depth + 1)) return false;
+    }
+    return true;
+  }
+  if (!visit(node)) return '';
+  const text = removeRanges(source.slice(start, end), skip.map(r => ({
+    start: Math.max(0, r.start - start), end: Math.min(end, r.end) - start,
+  })));
+  return text.replace(REPLY_TAG_RE, (_, slash, tag) => tag.toLowerCase() === 'br' ? ' ' : '')
+    .replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069\s]+/gu, ' ').trim();
+}
+
+// Equality hint only. Never use a fold body, truncated display text, or a
+// generated placeholder as an identity. Only complete, unique sets may match.
+function titleKey(title) {
+  if (!title || title.length > MAX_EXAMPLE_LENGTH) return '';
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < title.length; i++) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(title.charCodeAt(i))) * 0x100000001b3n);
+  }
+  return hash.toString(16).padStart(16, '0');
+}
+
+function foldTitle(source, node, hidden, ignored) {
+  if (ignored?.has('summary')) return '';
+  const headings = node.children.filter(isDetailsTitle);
+  const title = headings.length === 1 ? foldText(source, headings[0], hidden, ignored) : '';
+  return title === '标题（可变）' || title === 'XXX' ? '' : title;
+}
+
+function foldPreview(source, node, hidden, ignored) {
+  const title = foldTitle(source, node, hidden, ignored);
+  const shorten = (text, max) => {
+    const chars = Array.from(text);
+    return chars.length > max ? chars.slice(0, max).join('') + '…' : text;
+  };
+  return {
+    title: shorten(title, 48),
+    key: titleKey(title),
+    sample: shorten(foldText(source, node, hidden, ignored), 28),
+  };
+}
+
+export function detectReplyLayout(source, { bodyOpen = '', ignore = [], previews = false } = {}) {
   const fail = error => ({ ok: false, error });
   if (typeof source !== 'string' || !source.trim()) return fail('还没有可识别的 AI 回复。');
   if (source.length > MAX_EXAMPLE_LENGTH) return fail('回复超过 24,000 字符，请在手动编辑里粘贴需要的片段。');
-  const { tokens } = scanExample(source);
+  const { tokens, comments, protectedRanges } = scanExample(source);
   if (tokens.length > MAX_PAIRS * 2) return fail('标签超过 80 对，请在手动编辑里粘贴需要的片段。');
   const tree = readTagTree(tokens, source.length);
   if (tree.unpaired) return fail(parseTagLayout(source).error || '有标签未配对，请手动检查。');
-  const skip = new Set([...NON_BLOCKS, ...ignore.map(normalizeReasoningTagName)]);
+  const ignored = new Set(ignore.map(normalizeReasoningTagName));
+  const skip = new Set([...NON_BLOCKS, ...ignored]);
   const roots = tree.roots.filter(n => !skip.has(n.open.name));
   const preferred = /^<([^<>\s]+)>$/.exec(bodyOpen.trim())?.[1].toLowerCase();
   const body = roots.find(node => node.open.name === preferred)
@@ -194,9 +274,14 @@ export function detectReplyLayout(source, { bodyOpen = '', ignore = [] } = {}) {
   if (roots.slice(0, prefixCount).some(containsBody)) {
     return fail('正文标签出现多次。请在手动编辑里只保留一组正文标签。');
   }
+  const folds = [];
+  const hidden = mergeRanges([...comments, ...protectedRanges]);
   const strip = (node, depth) => {
     if (skip.has(node.open.name)) return '';
     if (depth > MAX_DEPTH) throw new Error('标签嵌套超过 10 层，请先简化示例。');
+    if (previews && node.open.name === 'details' && node !== body) {
+      folds.push(foldPreview(source, node, hidden, ignored));
+    }
     return openTag(node.open) + node.children.map(child => strip(child, depth + 1)).join('') + closeTag(node.open);
   };
   let minimal;
@@ -207,45 +292,85 @@ export function detectReplyLayout(source, { bodyOpen = '', ignore = [] } = {}) {
   if (!result.layout.inside.length && !result.layout.outside.length) {
     return fail('正文内和正文后都没有找到成对的结构块。');
   }
-  return { ...result, prefixCount };
+  return { ...result, prefixCount, ...(previews ? { folds } : {}) };
 }
 
-// Make a separate sortable list per parent. Older layouts cannot distinguish
-// repeated siblings with the same name/id. Keep them in one stable group.
-export function layoutGroups(source) {
+// Fold previews follow the same pre-order as the stripped draft. Moving a
+// wrapper carries all its previews, including those in nested lists.
+export function layoutOrder(source, previews = []) {
   const parsed = parseTagLayout(source);
-  if (!parsed.ok || !parsed.layout) return [];
-  const [body, ...outside] = readTagTree(scanExample(source).tokens, source.length).roots;
+  if (!parsed.ok || !parsed.layout) return { groups: [], folds: [], foldKeys: undefined };
+  const { tokens, comments, protectedRanges } = scanExample(source);
+  const tree = readTagTree(tokens, source.length);
+  const [body, ...outside] = tree.roots;
+  const hidden = mergeRanges([...comments, ...protectedRanges]);
+  const foldNodes = tree.nodes.filter(node => node !== body && node.open.name === 'details');
+  const folds = foldNodes.map((node, index) => {
+    node.foldIndex = index;
+    node.fold = (previews.length === foldNodes.length && previews[index]) || foldPreview(source, node, hidden);
+    return node.fold;
+  });
+  const keys = folds.map(() => '');
   const groups = [];
   function visit(nodes, label, depth) {
     const items = [];
+    const peers = nodes.filter(node => node.fold);
     for (const node of nodes) {
       if (isDetailsTitle(node) || NON_BLOCKS.has(node.open.name)) continue;
       const last = items.at(-1);
-      const item = last && keyOf(last) === keyOf(node.open) ? last : {
+      const item = !node.fold && last && keyOf(last) === keyOf(node.open) ? last : {
         name: node.open.name, id: node.open.id, count: 0, ranges: [],
         children: node.children.filter(child => !isDetailsTitle(child)).map(child => child.open.name),
       };
+      if (node.fold) {
+        item.number = peers.indexOf(node) + 1;
+        item.title = node.fold.title;
+        const same = peers.filter(other => other.open.id === node.open.id);
+        if (same.length > 1) {
+          const unique = new Set(same.map(other => other.fold.key));
+          const identifiable = unique.size === same.length && same.every(other => other.fold.key);
+          item.unmatched = !!node.fold.unmatched;
+          item.fixedOrder = !identifiable || item.unmatched;
+          if (identifiable) keys[node.foldIndex] = node.fold.key;
+        }
+        if (!item.title || peers.some(other => other !== node && other.fold.title === item.title)) {
+          item.sample = node.fold.sample;
+        }
+      } else if (node.children.length === 1 && node.children[0].fold) {
+        item.nestedTitle = node.children[0].fold.title;
+      }
       if (item !== last) items.push(item);
       item.count++;
-      item.ranges.push({ start: node.open.start, end: node.close.end });
+      const start = node.open.start, end = node.close.end;
+      const indexes = foldNodes.flatMap((fold, i) => fold.open.start >= start && fold.open.start < end ? [i] : []);
+      item.ranges.push({ start, end, indexes });
     }
     if (!items.length) return;
     if (!depth || items.length > 1) groups.push({ label, depth, items });
     for (const node of nodes) {
       if (!node.children.length || !items.some(item => item.count === 1 && keyOf(item) === keyOf(node.open))) continue;
-      visit(node.children, label + ' / ' + openTag(node.open), depth + 1);
+      const number = node.fold && peers.length > 1 ? ' ' + (peers.indexOf(node) + 1) : '';
+      visit(node.children, label + ' / ' + openTag(node.open) + number, depth + 1);
     }
   }
   visit(body.children, '正文内 · ' + openTag(body.open), 0);
   visit(outside, '正文后', 0);
-  return groups;
+  return { groups, folds, foldKeys: keys.some(Boolean) ? keys : undefined };
 }
 
-export function moveLayoutGroup(source, group, from, to) {
-  const items = layoutGroups(source)[group]?.items;
+export function layoutGroups(source, previews) {
+  return layoutOrder(source, previews).groups;
+}
+
+export function moveLayoutGroup(source, group, from, to, previews) {
+  const { groups, folds } = layoutOrder(source, previews);
+  const items = groups[group]?.items;
   if (![group, from, to].every(Number.isInteger) || !items?.[from] || !items[to] || from === to) {
     return { ok: false, error: '只能在同一组里移动到另一个位置。' };
+  }
+  if (items[from].fixedOrder && items.slice(Math.min(from, to), Math.max(from, to) + 1)
+    .some(item => item !== items[from] && keyOf(item) === keyOf(items[from]))) {
+    return { ok: false, error: '这几个折叠块无法区分。请从最新回复识别不同的标题，或给它们设置不同的 id。' };
   }
   const slots = items.flatMap(item => item.ranges);
   items.splice(to, 0, ...items.splice(from, 1));
@@ -258,7 +383,11 @@ export function moveLayoutGroup(source, group, from, to) {
   }
   text += source.slice(cursor);
   const checked = parseTagLayout(text);
-  return checked.ok ? { ok: true, text } : checked;
+  if (!checked.ok) return checked;
+  const moved = folds.slice();
+  const indexes = order.flatMap(slot => slot.indexes);
+  slots.flatMap(slot => slot.indexes).forEach((slot, i) => { moved[slot] = folds[indexes[i]]; });
+  return { ok: true, text, folds: moved };
 }
 
 // Format the draft, not its saved rule. Keep original tag spelling, quoted
@@ -304,7 +433,8 @@ export function insertLayoutPart(value, part, times) {
   const parsed = parseTagLayout(source);
   if (!parsed.ok) return parsed;
   const { tokens, comments } = scanExample(source);
-  const body = readTagTree(tokens, source.length).roots[0];
+  const tree = readTagTree(tokens, source.length);
+  const body = tree.roots[0];
   const markers = comments.filter(({ start, end }) => /^<!--\s*SDC-(?:start|end)\b/i.test(source.slice(start, end)));
   const insert = (text, at, fragment) => text.slice(0, at) + '\n' + fragment + '\n' + text.slice(at);
   if (part === 'time') {
@@ -317,7 +447,10 @@ export function insertLayoutPart(value, part, times) {
     /^<!--\s*SDC-end\b/i.test(source.slice(marker.start, marker.end)));
   const customEnd = times?.end ? source.lastIndexOf(times.end, body.close.start) : -1;
   const at = end?.start ?? (customEnd >= body.open.end ? customEnd : body.close.start);
-  return indentTagExample(insert(source, at, '<details><summary>XXX</summary>折叠内容……</details>'));
+  const result = indentTagExample(insert(source, at, '<details><summary>XXX</summary>折叠内容……</details>'));
+  if (!result.ok) return result;
+  const foldIndex = tree.nodes.filter(node => node !== body && node.open.name === 'details' && node.open.start < at).length;
+  return { ...result, foldIndex };
 }
 
 // The editor annotates saved layouts. A pasted or unfinished draft keeps
@@ -344,6 +477,50 @@ function matchRule(rules, token) {
     rules.find(rule => rule.name === token.name && !rule.id);
 }
 
+function matchFoldSet(rules, nodes, keyForNode) {
+  if (rules.length !== nodes.length || !rules.every(rule => rule.foldKey)) return null;
+  const keyed = new Map(rules.map(rule => [rule.foldKey, rule]));
+  if (keyed.size !== rules.length) return null;
+  const matches = nodes.map(node => keyed.get(keyForNode(node)));
+  return matches.every(Boolean) && new Set(matches).size === nodes.length ? matches : null;
+}
+
+// Re-open a saved order without overwriting it with the order of the latest
+// reply. Match only within the same side and parent, just as during repair.
+export function savedFoldPreviews(profile, detected) {
+  const saved = parseTagLayout(profile.layout, profile.foldKeys).layout;
+  if (!saved) return [];
+  const current = detected?.folds && detected.layout?.body.open === saved.body.open ? detected.layout : null;
+  const notes = new Map();
+  function index(rules) {
+    for (const rule of rules) {
+      if (rule.name === 'details') notes.set(rule, detected.folds[notes.size]);
+      index(rule.children);
+    }
+  }
+  if (current) index([...current.inside, ...current.outside]);
+  const folds = [];
+  function visit(rules, peers = []) {
+    for (const rule of rules) {
+      const same = rules.filter(item => keyOf(item) === keyOf(rule));
+      const live = peers.filter(item => keyOf(item) === keyOf(rule));
+      let match = live[same.indexOf(rule)];
+      if (rule.name === 'details') {
+        const ordered = matchFoldSet(same, live, item => notes.get(item)?.key);
+        if (ordered) match = live[ordered.indexOf(rule)];
+        // Show the actual fallback order on a new reply. A changed caption
+        // must not replace the saved key when a different block is edited.
+        const note = notes.get(match) ?? { title: '', sample: '', key: '' };
+        folds.push(rule.foldKey && !ordered ? { ...note, key: rule.foldKey, unmatched: true } : note);
+      }
+      if (rule.children.length) visit(rule.children, match?.children);
+    }
+  }
+  visit(saved.inside, current?.inside);
+  visit(saved.outside, current?.outside);
+  return folds;
+}
+
 function inspect(source, layout, readAnchors) {
   const anchors = readAnchors(source);
   const ranges = mergeRanges([...anchors.ranges, ...anchors.exclude]);
@@ -352,16 +529,50 @@ function inspect(source, layout, readAnchors) {
   const rules = [...layout.inside, ...layout.outside];
   const inside = new Set(layout.inside);
   const roots = tree.roots.filter(node => node.open.start >= floor);
+  const boundary = anchors.bodyClose ?? anchors.timeEnd;
+  let ambiguousBoundary = false, sharedFolds = false;
   const assign = (siblings, allowed, zone) => {
+    const sets = new Map();
     for (const node of siblings) {
       node.rule = matchRule(allowed, node.open);
       if (!node.rule) continue;
+      if (node.rule.name === 'details') {
+        const matches = allowed.filter(rule => keyOf(rule) === keyOf(node.rule));
+        let candidates = matches;
+        // When both sides use the same tag, its actual side takes precedence
+        // over every title or occurrence. Never infer the side from a caption.
+        if (!zone && matches.some(rule => inside.has(rule)) && matches.some(rule => !inside.has(rule))) {
+          sharedFolds = true;
+          if (!boundary || (node.open.start < boundary.start && node.close?.end > boundary.start)) {
+            ambiguousBoundary = true;
+            node.rule = null;
+            continue;
+          }
+          candidates = matches.filter(rule => inside.has(rule) === (node.open.start < boundary.start));
+        }
+        node.rule = candidates[0];
+        if (candidates.length > 1) {
+          if (!sets.has(node.rule)) sets.set(node.rule, { candidates, nodes: [] });
+          sets.get(node.rule).nodes.push(node);
+        }
+      }
+    }
+    for (const { candidates, nodes } of sets.values()) {
+      const matched = matchFoldSet(candidates, nodes, node => titleKey(foldTitle(source, node, ranges, layout.ignored)));
+      // Assign occurrences even without titles, so another block can sit
+      // between two folds. A second repair must not flip them back.
+      nodes.forEach((node, i) => {
+        node.rule = matched ? matched[i] : candidates[Math.min(i, candidates.length - 1)];
+      });
+    }
+    for (const node of siblings) {
+      if (!node.rule) continue;
       node.zone = zone ?? (inside.has(node.rule) ? 'inside' : 'outside');
-      assign(node.children, node.rule.children, node.zone);
+      if (node.children.length) assign(node.children, node.rule.children, node.zone);
     }
   };
   assign(roots, rules);
-  return { ...tree, roots, rules, floor, inside, anchors, ranges };
+  return { ...tree, roots, rules, floor, inside, anchors, ranges, ambiguousBoundary, sharedFolds };
 }
 
 function startOfRecognizedChildren(siblings, token, rule, floor) {
@@ -384,7 +595,13 @@ function findMissingOpener(source, state, orphan) {
   const { token, parent } = orphan;
   if (token.start < state.floor || (parent && !parent.rule)) return null;
   const allowed = parent ? parent.rule.children : state.rules;
-  const candidates = allowed.filter(rule => rule.name === token.name);
+  let candidates = allowed.filter(rule => rule.name === token.name);
+  if (!parent && token.name === 'details' && candidates.some(rule => state.inside.has(rule)) &&
+      candidates.some(rule => !state.inside.has(rule))) {
+    const boundary = state.anchors.bodyClose ?? state.anchors.timeEnd;
+    if (!boundary) return null;
+    candidates = candidates.filter(rule => state.inside.has(rule) === (token.start < boundary.start));
+  }
   const unique = [...new Map(candidates.map(rule => [keyOf(rule), rule])).values()];
   // A closing tag has no id. Two different configured identities cannot be
   // distinguished from it alone.
@@ -498,6 +715,10 @@ export function repairLayoutBlocks(source, layout, { readAnchors, enabled, cross
   let state = inspect(content, layout, readAnchors);
   const repairs = new Set();
   const warnings = [];
+  if (state.ambiguousBoundary) {
+    warnings.push('正文内外都有相同的折叠块，无法确定正文边界。请先检查正文结束标签。');
+    return { content, changed: false, repairs: [], warnings, state };
+  }
   if (enabled) {
     // Re-read the source after each successful insertion. Each insertion must
     // pair an existing tag, so it cannot create cascading guesses.
@@ -508,7 +729,7 @@ export function repairLayoutBlocks(source, layout, { readAnchors, enabled, cross
           range.start < insertion.position && insertion.position < range.end)) continue;
         const candidate = applyTagInsertion(content, insertion);
         const next = inspect(candidate, layout, readAnchors);
-        if (next.unpaired >= state.unpaired) continue;
+        if (next.ambiguousBoundary || next.unpaired >= state.unpaired) continue;
         content = candidate;
         state = next;
         repairs.add(insertion.opening ? 'inserted-block-open' : 'inserted-block-close');
@@ -522,14 +743,16 @@ export function repairLayoutBlocks(source, layout, { readAnchors, enabled, cross
           (parent ? parent.rule?.children : state.rules)?.some(rule => rule.name === token.name))) {
       warnings.push('有配置的标签只出现了一半，无法确定另一半的位置。请检查对应块的开始、结束标签或用不同 id 区分。');
     }
-    const boundary = state.anchors.bodyClose;
+    // A misplaced third block must not push an indistinguishable fold from
+    // one side to the other, even if boundary repair is enabled.
+    const boundary = state.anchors.bodyClose ?? (state.sharedFolds && crossBoundary && state.anchors.timeEnd);
     let ordered = content;
-    if (crossBoundary && (state.anchors.bodyOpen || boundary)) {
+    if (crossBoundary && !state.sharedFolds && (state.anchors.bodyOpen || boundary)) {
       ordered = sortSection(content, state.roots, state.rules, 0, content.length);
     } else if (boundary) {
       const inside = state.roots.filter(node => node.close?.end <= boundary.start);
       const outside = state.roots.filter(node => node.open.start >= boundary.end);
-      if (state.roots.some(node => node.rule && node.close && (node.zone === 'inside'
+      if (!crossBoundary && state.roots.some(node => node.rule && node.close && (node.zone === 'inside'
         ? node.close.end > boundary.start : node.open.start < boundary.end))) {
         warnings.push('有结构块跨过正文边界。开启“修复正文 / 时间边界”后可一起调整。');
       }

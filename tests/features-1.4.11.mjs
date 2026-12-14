@@ -358,7 +358,7 @@ test('CSS keeps themed checkbox dimensions and native wand alignment', () => {
 test('manifest and runtime advertise the same release version', () => {
   const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   const index = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
-  assert.equal(manifest.version, '2.1.4');
+  assert.equal(manifest.version, '2.1.5');
   assert.equal(manifest.display_name, '清笺 · 回复整理');
   assert.equal(manifest.homePage, 'https://github.com/qiyuebuyuan1993/ST-QingJian');
   assert.match(manifest.author, /shin\/il1umi/);

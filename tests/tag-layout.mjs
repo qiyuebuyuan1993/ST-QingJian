@@ -189,8 +189,8 @@ test('a structure-only pass stays within the current body boundary', () => {
 test('ambiguous repeated roles and incomplete configuration samples cannot overwrite a valid profile', () => {
   for (const layout of [
     '<content><status></content>',
-    '<content><details></details></content><details></details>',
-    '<content></content><details></details><wrap></wrap><details></details>',
+    '<content><panel></panel></content><panel></panel>',
+    '<content></content><panel></panel><wrap></wrap><panel></panel>',
   ]) {
     assert.equal(validateStructureProfile({ ...descriptor, layout }).ok, false);
     const imported = importStructureSettingsText(JSON.stringify({

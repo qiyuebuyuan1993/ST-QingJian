@@ -437,7 +437,8 @@ body.rl-main-panel-open { overflow: hidden; }
 }
 #rl-main-panel #rl-profile-order-status:not(.rl-profile-error) { color: var(--rl-accent); }
 #rl-main-panel #rl-profile-order-list:empty { display: none; }
-#rl-main-panel .rl-order-title { padding-bottom: 4px; font-weight: 550; }
+#rl-main-panel .rl-order-title { display: flex; align-items: baseline; gap: 8px; padding-bottom: 4px; font-weight: 550; }
+#rl-main-panel .rl-order-title small { margin-left: auto; flex: none; font-weight: 400; }
 #rl-main-panel .rl-order-group {
   list-style: none;
   margin: 0;
@@ -476,7 +477,8 @@ body.rl-main-panel-open { overflow: hidden; }
   height: 18px;
   background: radial-gradient(circle, currentColor 1.4px, transparent 1.6px) 0 0/6px 6px;
 }
-#rl-main-panel .rl-order-name { min-width: 0; flex: 1; padding-block: 7px; font-size: .92em; }
+#rl-main-panel .rl-order-name { min-width: 0; flex: 1; padding-block: 7px; font-size: .92em; overflow-wrap: anywhere; }
+#rl-main-panel .rl-order-name small { display: block; margin-top: 1px; }
 #rl-main-panel .rl-order-name strong { font-weight: 600; }
 #rl-main-panel .rl-shift { flex: 0 0 42px; min-height: 42px; border-radius: 8px; }
 #rl-main-panel .rl-shift::before {

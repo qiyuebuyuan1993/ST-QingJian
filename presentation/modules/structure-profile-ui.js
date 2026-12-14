@@ -9,7 +9,7 @@ import {
   readStructureProfiles,
   validateStructureProfile,
 } from '../../core/structure-profiles.js';
-import { detectReplyLayout, formatTagLayoutForEditor, parseTagLayout, indentTagExample, insertLayoutPart } from '../../core/tag-layout.js';
+import { detectReplyLayout, formatTagLayoutForEditor, parseTagLayout, indentTagExample, insertLayoutPart, savedFoldPreviews } from '../../core/tag-layout.js';
 import { createLayoutOrder } from './layout-order-ui.js';
 import { DEFAULT_REASONING_BLOCK_TAGS } from '../../core/reasoning-sanitizer.js';
 
@@ -66,6 +66,7 @@ export class StructureProfileUI {
     this.currentDraft = null;
     this.currentDraftId = '';
     this.drafts = new Map();
+    this.draftFolds = new WeakMap();
     this.dirty = false;
     this.getSettings = () => ({});
     this.persistProfiles = async () => ({ ok: false, warnings: ['尚未连接设置保存接口。'] });
@@ -77,9 +78,10 @@ export class StructureProfileUI {
     this.initialized = true;
     this.getSettings = options.getSettings || this.getSettings;
     this.persistProfiles = options.persistProfiles || this.persistProfiles;
+    this.readReply = options.readReply;
     this.order = createLayoutOrder(field('order-list'), field('layout'), field('order-status'), field('order-hint'));
     const actions = {
-      detect: () => this.detectLayout(options.readReply?.()),
+      detect: () => this.detectLayout(this.readReply?.()),
       try: () => this.detectLayout({ text: '<content><状态栏></状态栏><内心独白></内心独白><选项></选项></content>' }),
       new: () => this.beginDraft(false),
       copy: () => this.beginDraft(true),
@@ -106,7 +108,10 @@ export class StructureProfileUI {
     });
     editor.addEventListener('input', event => {
       this.markDirty();
-      if (event.target === field('layout')) this.updateLayoutVisibility();
+      if (event.target === field('layout')) {
+        this.layoutEdited = true;
+        this.updateLayoutVisibility();
+      }
     });
     field('time-mode').addEventListener('change', () => {
       this.ignoreSampleTimes = field('time-mode').value === 'none';
@@ -155,6 +160,7 @@ export class StructureProfileUI {
   rememberDraft() {
     if (!this.dirty || !this.currentDraft) return;
     this.currentDraft = this.captureDraftFromForm();
+    this.draftFolds.set(this.currentDraft, this.order?.folds);
     this.drafts.set(this.currentDraftId, this.currentDraft);
   }
 
@@ -183,6 +189,7 @@ export class StructureProfileUI {
     this.currentDraft = draft;
     this.currentDraftId = draft.id;
     this.dirty = this.drafts.has(id);
+    this.layoutEdited = false;
     this.renderSelect();
     this.renderEditor();
     this.setMessage('');
@@ -222,6 +229,7 @@ export class StructureProfileUI {
     set('rl-profile-auxiliaries', (draft.auxiliaries || []).join('\n'));
     this.renderBlocks(draft);
     this.updateTimeVisibility();
+    this.order.setFolds(this.draftFolds.get(draft) ?? this.readSavedFolds());
     this.updateLayoutVisibility();
     this.refreshState();
   }
@@ -290,16 +298,38 @@ export class StructureProfileUI {
     }
   }
 
+  recognize(reply) {
+    return detectReplyLayout(reply?.text, {
+      bodyOpen: parseTagLayout(field('layout').value).layout?.body.open || field('body-open').value,
+      ignore: splitTagList(field('reasoning-blocks').value),
+      previews: true,
+    });
+  }
+
+  // Read captions only while the user is looking at the order panel. This
+  // never replaces a draft, changes a saved rule or writes to the chat.
+  readSavedFolds() {
+    const draft = this.currentDraft;
+    if (!draft?.layout || !/<details[\s>]/i.test(draft.layout)) return [];
+    const visible = !field('editor').hidden && !document.getElementById('rl-main-panel').hidden;
+    const detected = visible && !this.dirty ? this.recognize(this.readReply?.()) : null;
+    return savedFoldPreviews(draft, detected);
+  }
+
+  onOrderOpen() {
+    if (!this.order || this.dirty || !this.order.folds.length) return;
+    this.order.setFolds(this.readSavedFolds());
+    this.order.render();
+  }
+
   detectLayout(reply) {
     if (reply?.error) return this.order.announce(reply.error, true);
     const input = field('layout');
-    const result = detectReplyLayout(reply?.text, {
-      bodyOpen: parseTagLayout(input.value).layout?.body.open || field('body-open').value,
-      ignore: splitTagList(field('reasoning-blocks').value),
-    });
+    const result = this.recognize(reply);
     if (!result.ok) return this.order.announce(result.error, true);
     if (this.dirty && input.value.trim() && !window.confirm('用识别到的标签顺序替换当前排版草稿？其他档案设置会保留。')) return;
     input.value = result.text;
+    this.order.setFolds(result.folds);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     const count = result.layout.inside.length + result.layout.outside.length;
     const prefix = result.prefixCount ? '正文前的 ' + result.prefixCount + ' 个标签块保留原位。' : '';
@@ -323,6 +353,14 @@ export class StructureProfileUI {
     }
     if (action === 'time' || action === 'example') this.ignoreSampleTimes = false;
     input.value = result.text;
+    if (action === 'indent' || action === 'time') this.order.setFolds(this.order.folds);
+    if (action === 'fold') {
+      // The new fold goes at the end of the body. Keep the captions of
+      // existing blocks, including those that now follow it outside.
+      const folds = this.order.folds.slice();
+      folds.splice(result.foldIndex, 0, null);
+      this.order.setFolds(folds);
+    }
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.focus({ preventScroll: true });
     const title = input.value.lastIndexOf('<summary>XXX</summary>');
@@ -386,6 +424,7 @@ export class StructureProfileUI {
       name: value('rl-profile-name').trim() === profileLabel(this.currentDraft)
         ? this.currentDraft.name : value('rl-profile-name').trim(),
       layout: value('rl-profile-layout'),
+      foldKeys: this.layoutEdited ? this.order.foldKeys : this.currentDraft?.foldKeys,
       reasoning,
       builtin: false,
       body: { open: value('rl-profile-body-open'), close: value('rl-profile-body-close') },
@@ -438,6 +477,7 @@ export class StructureProfileUI {
     for (let n = 2; taken.has(name); n++) name = base + ' ' + n;
     const id = nowId();
     const next = copy ? { ...this.currentDraft, id, name, builtin: false } : createBlankProfile({ id, name });
+    if (copy) this.draftFolds.set(next, this.order.folds);
     this.drafts.set(id, next);
     this.openDraft(id);
     field('manage').open = true;

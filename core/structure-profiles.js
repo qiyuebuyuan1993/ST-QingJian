@@ -311,7 +311,7 @@ export function validateStructureProfile(input, { fallbackId = '', allowMissingI
     return { ok: false, error: `不支持的结构配置档案版本：${String(input.version)}` };
   }
 
-  const example = parseTagLayout(input.layout);
+  const example = parseTagLayout(input.layout, input.foldKeys);
   if (!example.ok) return example;
   const body = example.layout?.body ?? (isPlainObject(input.body) ? input.body : {});
   const bodyOpenCheck = checkText(body.open, '正文开始分隔符', MAX_PROFILE_TEXT, { required: true });
@@ -490,6 +490,7 @@ export function validateStructureProfile(input, { fallbackId = '', allowMissingI
       auxiliaries,
       blocks,
       ...(example.layout ? { layout: example.text } : {}),
+      ...(example.layout && input.foldKeys?.some(Boolean) ? { foldKeys: [...input.foldKeys] } : {}),
       ...(reasoning.reasoning ? { reasoning: reasoning.reasoning } : {}),
     },
   };

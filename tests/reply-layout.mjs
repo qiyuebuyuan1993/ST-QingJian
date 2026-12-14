@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { detectReplyLayout, layoutGroups, moveLayoutGroup, parseTagLayout } from '../core/tag-layout.js';
+import { detectReplyLayout, insertLayoutPart, layoutGroups, layoutOrder, moveLayoutGroup, parseTagLayout, savedFoldPreviews } from '../core/tag-layout.js';
 import { validateStructureProfile } from '../core/structure-profiles.js';
+import { createStructureSettingsExport, importStructureSettingsText } from '../core/settings-transfer.js';
 import { transformContent } from '../core/repair-service.js';
 import { latestAIEntry, messageContent } from '../core/host-context.js';
 
@@ -57,11 +58,13 @@ test('a leading watermark is fixed, while its namesake after the body and both f
   assert.equal(draft.layout.body.open, '<content>');
   assert.doesNotMatch(draft.text, /声明|示例正文|标题|附录|甲|乙|丙|style|忽略|SDC/);
   assert.deepEqual(layoutGroups(draft.text).map(g => g.items.map(i => [i.name, i.count])),
-    [[['status_qyl', 1]], [['版权水印', 1], ['details', 2]]]);
+    [[['status_qyl', 1]], [['版权水印', 1], ['details', 1], ['details', 1]]]);
   assert.equal(draft.layout.inside[0].children[0].children[0].name, 'summary');
-  const moved = moveLayoutGroup(draft.text, 1, 1, 0);
+  const moved = moveLayoutGroup(draft.text, 1, 0, 2);
   assert.equal(moved.ok, true, moved.error);
-  for (const [layout, expected] of [[draft.text, original], [moved.text, withTail(first, second, after)]]) {
+  const between = moveLayoutGroup(draft.text, 1, 1, 0);
+  for (const [layout, expected] of [[draft.text, original], [moved.text, withTail(first, second, after)],
+    [between.text, withTail(first, after, second)]]) {
     const checked = validateStructureProfile({ id: 'test', name: '测试', layout, time: { mode: 'sdc' },
       auxiliaries: ['<版权水印>', '<details>'] });
     assert.equal(checked.ok, true, checked.error);
@@ -168,4 +171,132 @@ test('detected and reordered profile works through the existing repair path and 
   assert.ok(content.indexOf('<choices>') < content.indexOf('<status'));
   assert.ok(content.includes('<status id="tab" class="secret"><weather>晴</weather><task>睡</task></status>'));
   assert.equal(transformContent(content, settings).content, content);
+});
+
+const fold = (title, body, attr = '') =>
+  '<details' + attr + '>' + (title == null ? '' : '<summary>' + title + '</summary>') + body + '</details>';
+const detect = text => detectReplyLayout(text, { previews: true });
+const move = (draft, ...args) => {
+  const result = moveLayoutGroup(draft.text, ...args, draft.folds);
+  assert.ok(result.ok, result.error);
+  return result;
+};
+function saveOrder(draft) {
+  const { foldKeys } = layoutOrder(draft.text, draft.folds);
+  const result = validateStructureProfile({
+    id: 'folds', name: '折叠', layout: draft.text, foldKeys, auxiliaries: ['<details>', '<版权水印>'],
+  });
+  assert.ok(result.ok, result.error);
+  return { structureProfiles: [result.profile], structureProfileId: 'folds', repairDetailsOrder: true };
+}
+
+test('inside and outside folds with identical titles in opposite zones have separate orders, including after reimport', () => {
+  const [a, b, c, d] = [fold('心情', '晴'), fold('行程', '去车站'), fold('心情', '阴'), fold('行程', '看花')];
+  const watermark = '<版权水印>后置</版权水印>';
+  const message = (first, second, ...tail) =>
+    '<版权水印>前置</版权水印>\r\n<content>叙述' + first + '\r\n间隔' + second + '</content>\r\n' + tail.join('\r\n---\r\n');
+  const source = message(a, b, watermark, c, d);
+  const detected = detect(source);
+  assert.deepEqual(layoutGroups(detected.text, detected.folds).map(g => g.items.map(i => i.title || i.name)),
+    [['心情', '行程'], ['版权水印', '心情', '行程']]);
+  const sorted = move(move(detected, 0, 1, 0), 1, 2, 0);
+  const settings = saveOrder(sorted);
+  const profile = settings.structureProfiles[0];
+  assert.equal(profile.foldKeys.length, 4);
+  assert.deepEqual(savedFoldPreviews(profile, detected).map(note => note.sample), ['去车站', '晴', '看花', '阴']);
+  const data = JSON.stringify(createStructureSettingsExport(settings));
+  assert.doesNotMatch(data, /去车站|看花|晴|阴|心情|行程|叙述|后置|前置/);
+  const imported = importStructureSettingsText(data, {});
+  assert.equal(imported.ok, true, imported.error);
+  assert.deepEqual(imported.settings.structureProfiles, [profile]);
+  const expected = message(b, a, d, watermark, c);
+  for (const repairSdcBoundary of [false, true]) {
+    const options = { ...imported.settings, repairSdcBoundary };
+    assert.equal(transformContent(source, options).content, expected);
+    assert.equal(transformContent(expected, options).content, expected);
+  }
+  const broken = source.replace('</content>', '');
+  const result = transformContent(broken, { ...settings, repairSdcBoundary: true });
+  assert.equal(result.content, broken);
+  assert.match(result.warnings.join(' '), /正文边界/);
+});
+
+test('only a complete, unique title set reorders siblings. Changed, duplicated, missing or extra captions retain their order', () => {
+  const [a, b, c] = ['一个', '两个', '三个'].map(t => fold(t, '原文'));
+  const body = '<content>正文</content>';
+  const sample = detect(body + a + b + c);
+  const order = move(sample, 0, 2, 0);
+  const settings = saveOrder(order);
+  const profile = settings.structureProfiles[0];
+  assert.equal(transformContent(body + b + c + a, settings).content, body + c + a + b);
+  const changedText = fold('两个', '另一段内容', ' open');
+  assert.equal(transformContent(body + changedText + c + a, settings).content, body + c + a + changedText);
+  const updated = detect(body + a + fold('改名', '新内容') + c);
+  const fallback = savedFoldPreviews(profile, updated);
+  assert.deepEqual(fallback.map(i => i.title), ['一个', '改名', '三个']);
+  assert.ok(fallback.every(i => i.unmatched));
+  assert.deepEqual(layoutOrder(profile.layout, fallback).foldKeys, profile.foldKeys);
+  for (const tail of [a + b + fold('新标题', '不同'), b + a + b, b + a, a + c + b + a, a + c + fold(null, '无标题')]) {
+    assert.equal(transformContent(body + tail, settings).content, body + tail);
+  }
+  for (const foldKeys of [['not-an-id'], ['1234567812345678'], [1, 2, 3], { title: '私密' }]) {
+    assert.equal(validateStructureProfile({ ...profile, foldKeys }).ok, false);
+  }
+});
+
+test('captions are display-only text, skip hidden material and follow wrappers and nested moves', () => {
+  const first = fold('<b>心声</b><!--comment--><script>secret</script>', '一');
+  const second = fold('<span>去向</span><plan>private</plan>', '二');
+  const panel = '<panel>' + first + second + '</panel>';
+  const status = '<status>' + fold('进度', '三') + '</status>';
+  const source = '<content>' + panel + status + '</content>' + fold('附录', '四');
+  const draft = detectReplyLayout(source, { previews: true, ignore: ['plan'] });
+  assert.doesNotMatch(JSON.stringify(draft.folds), /<|secret|private|comment/);
+  assert.doesNotMatch(draft.text, /心声|去向|进度|附录|secret|private/);
+  assert.equal(detectReplyLayout(source).folds, undefined);
+  const sorted = move(move(draft, 1, 1, 0), 0, 1, 0);
+  assert.deepEqual(sorted.folds.map(i => i.title), ['进度', '去向', '心声', '附录']);
+  assert.equal(layoutGroups(sorted.text, sorted.folds)[0].items[0].nestedTitle, '进度');
+  const settings = saveOrder(sorted);
+  settings.structureProfiles[0].reasoning = { blocks: ['plan'], tagsOnly: [] };
+  assert.equal(transformContent(source, settings).content, source.replace(panel + status,
+    status + '<panel>' + second + first + '</panel>'));
+});
+
+test('empty and duplicate headings have numbered text previews. Unknown siblings keep their original order', () => {
+  const a = fold('状态', '内容甲'), b = fold('状态', '内容乙'), c = fold(null, '<think>隐藏</think>一段无标题文本');
+  const x = '<other>间隔块</other>';
+  const draft = detect('<content>' + x + a + b + c + '</content>');
+  const items = layoutGroups(draft.text, draft.folds)[0].items;
+  assert.deepEqual(items.slice(1).map(i => [i.number, i.sample]),
+    [[1,'内容甲'],[2,'内容乙'],[3,'一段无标题文本']]);
+  assert.equal(moveLayoutGroup(draft.text, 0, 2, 1, draft.folds).ok, false);
+  const settings = saveOrder(move(draft, 0, 0, 1));
+  assert.equal(settings.structureProfiles[0].foldKeys, undefined);
+  assert.equal(transformContent('<content>' + x + a + b + c + '</content>', settings).content,
+    '<content>' + a + x + b + c + '</content>');
+});
+
+test('explicit ids remain sufficient regardless of titles. Old unkeyed profiles use occurrence order', () => {
+  const a = fold('同一标题', '甲', ' id="a"'), b = fold('同一标题', '乙', ' id="b"');
+  const body = '<content>正文</content>';
+  const draft = detect(body + a + b);
+  const settings = saveOrder(move(draft, 0, 0, 1));
+  assert.equal(settings.structureProfiles[0].foldKeys, undefined);
+  assert.equal(transformContent(body + a + b, settings).content, body + b + a);
+  const plain = detect(body + fold('甲', '一') + fold('乙', '二'));
+  const old = { layout: plain.text };
+  assert.deepEqual(savedFoldPreviews(old, plain).map(i => i.title), ['甲', '乙']);
+  assert.deepEqual(savedFoldPreviews(old, null).map(i => i.title), ['', '']);
+});
+
+test('inserting an inside fold preserves outside captions and does not count examples in comments', () => {
+  const draft = detect('<content><panel>' + fold('状态', '甲') + '</panel></content>' + fold('通知', '乙') + fold('选项', '丙'));
+  const added = insertLayoutPart(draft.text.replace('<content>', '<content><!-- <details> -->'), 'fold');
+  assert.equal(added.foldIndex, 1);
+  const notes = draft.folds.slice();
+  notes.splice(added.foldIndex, 0, null);
+  const result = layoutOrder(added.text, notes);
+  assert.deepEqual(result.folds.map(item => item.title), ['状态', '', '通知', '选项']);
+  assert.deepEqual(result.foldKeys.slice(-2), draft.folds.slice(-2).map(note => note.key));
 });
