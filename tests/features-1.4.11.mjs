@@ -48,6 +48,7 @@ class Element {
   }
 
   get id() { return this._id; }
+  get parentElement() { return this.parentNode; }
   set id(value) { this._id = String(value); }
   get className() { return this._className; }
   set className(value) { this._className = String(value); }
@@ -244,6 +245,26 @@ test('close button closes and invokes onClose despite another visible modal cand
   assert.equal(document.body.classList.contains('rl-main-panel-open'), false);
 });
 
+test('panel uses home content size and never adopts a longer editor or a shorter More page on reopen', () => {
+  const { document, body } = makePanel();
+  const content = body.appendChild(document.createElement('div'));
+  const home = content.appendChild(document.createElement('section'));
+  home.id = 'rl-home';
+  const panel = setupMainPanel();
+  const openAt = (height, homeVisible) => {
+    home.hidden = !homeVisible;
+    content.__computed = { height };
+    panel.open();
+    const basis = body.style.flexBasis;
+    panel.close();
+    return basis;
+  };
+  assert.equal(openAt('620.5px', true), '620.5px');
+  assert.equal(openAt('980px', false), '620.5px');
+  assert.equal(openAt('290px', false), '620.5px');
+  assert.equal(openAt('746px', true), '746px');
+});
+
 test('backdrop click also closes explicitly while another modal is visible', () => {
   const { document, overlay } = makePanel();
   addModal(document);
@@ -337,7 +358,7 @@ test('CSS keeps themed checkbox dimensions and native wand alignment', () => {
 test('manifest and runtime advertise the same release version', () => {
   const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   const index = readFileSync(new URL('../index.js', import.meta.url), 'utf8');
-  assert.equal(manifest.version, '2.1.2');
+  assert.equal(manifest.version, '2.1.3');
   assert.equal(manifest.display_name, '清笺 · 回复整理');
   assert.equal(manifest.homePage, 'https://github.com/qiyuebuyuan1993/ST-QingJian');
   assert.match(manifest.author, /shin\/il1umi/);

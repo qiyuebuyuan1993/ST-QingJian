@@ -153,6 +153,12 @@ body.rl-main-panel-open { overflow: hidden; }
   scroll-padding-block: 58px 20px;
   overscroll-behavior: contain;
 }
+#rl-main-panel .rl-main-panel-body {
+  /* The measured tab content excludes this scroller's padding. */
+  box-sizing: content-box;
+  flex-grow: 1;
+  scrollbar-gutter: stable;
+}
 :is(#rl-main-panel, .rl-repair-preview) :is(p, h4, label, small) {
   color: inherit;
   margin: 0;

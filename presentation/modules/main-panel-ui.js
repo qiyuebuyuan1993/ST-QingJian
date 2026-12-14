@@ -116,6 +116,16 @@ function setupTabs(root) {
   });
 }
 
+// Use the full home content, even when the viewport clips the scroll area.
+// Keep the same size when reopening an editor with a draft in progress.
+function sizePanelFromHome(overlay) {
+  const home = overlay.querySelector('#rl-home');
+  if (!home || home.hidden) return;
+  const content = home.parentElement;
+  const body = overlay.querySelector('#rl-main-panel-body');
+  body.style.flexBasis = getComputedStyle(content).height;
+}
+
 /**
  * @param {Object} options
  * @param {string} options.settingsHtml rendered settings template
@@ -176,6 +186,7 @@ export function setupMainPanel({
     document.body.classList.add('rl-main-panel-open');
     try {
       onOpen();
+      sizePanelFromHome(overlay);
       const status = overlay.querySelector('#rl-main-panel-status');
       if (status && onStatusText) status.textContent = onStatusText();
       const focusTarget = overlay.querySelector('#rl-close-main-panel')

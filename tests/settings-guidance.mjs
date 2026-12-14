@@ -49,10 +49,9 @@ test('each setting has a unique id and the in-panel release notes contain just t
     for (const referenced of value.split(' ')) assert.ok(ids.includes(referenced), referenced);
   }
   const releases = template.split('id="rl-release-notes"')[1].split('</details>')[0];
-  assert.deepEqual([...releases.matchAll(/<h4>([.\d]+)<\/h4>/g)].map(match => match[1]), ['2.1.2','2.1.1']);
+  assert.deepEqual([...releases.matchAll(/<h4>([.\d]+)<\/h4>/g)].map(match => match[1]), ['2.1.3','2.1.2']);
+  assert.match(releases, /面板保持「整理回复」的大小/);
   assert.match(releases, /毛玻璃/);
-  assert.match(releases, /最多等 3 秒/);
-  assert.doesNotMatch(releases, /最多等 1 秒/);
 });
 
 test('settings and preview stay above the transparent host toolbar and its drawer', () => {
