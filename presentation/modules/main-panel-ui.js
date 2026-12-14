@@ -155,7 +155,7 @@ export function setupMainPanel({
             <option value="light">日间</option>
             <option value="dark">夜间</option>
           </select>
-          <button id="rl-close-main-panel" class="menu_button secondary rl-main-panel-close" type="button" aria-label="关闭设置">×</button>
+          <button id="rl-close-main-panel" class="rl-button secondary rl-main-panel-close" type="button" aria-label="关闭设置">×</button>
         </div>
         <div id="rl-main-panel-body" class="rl-main-panel-body"></div>
       </div>

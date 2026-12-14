@@ -269,7 +269,7 @@ export class StructureProfileUI {
       for (const [action, text, disabled] of actionButtons) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = `menu_button secondary small rl-profile-block-${action}`;
+        button.className = `rl-button secondary small rl-profile-block-${action}`;
         button.dataset.rlBlockAction = action;
         button.dataset.rlBlockIndex = String(index);
         button.textContent = text;

@@ -1,4 +1,4 @@
-/* Keep host controls, fonts and palette. No rules outside the two launchers and dialogs. */
+/* Keep the host palette and fonts. Scope control styles to QingJian's dialogs. */
 #rl-wand-button {
   display: flex;
   align-items: center;
@@ -13,7 +13,7 @@
   cursor: pointer;
 }
 body.rl-main-panel-open { overflow: hidden; }
-.rl-main-panel-overlay[hidden],
+#rl-main-panel[hidden],
 #rl-main-panel [hidden] { display: none !important; }
 .rl-main-panel-overlay,
 .rl-repair-preview {
@@ -28,13 +28,12 @@ body.rl-main-panel-open { overflow: hidden; }
   --rl-pad: clamp(16px, 4vw, 28px);
   position: fixed;
   inset: 0;
-  z-index: 9000;
+  /* TT themes can put a transparent top bar and its open drawer at 9999. */
+  z-index: 10030;
   display: grid;
   place-items: center;
   padding: 2.5vh 12px;
   padding-block: max(2.5dvh, env(safe-area-inset-top)) max(2.5dvh, env(safe-area-inset-bottom));
-  background: rgb(6 14 21 / 56%);
-  color: var(--rl-ink);
   font-size: var(--mainFontSize, 1rem);
   line-height: 1.5;
   text-align: start;
@@ -42,7 +41,20 @@ body.rl-main-panel-open { overflow: hidden; }
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
 }
-.rl-repair-preview { z-index: 10000; }
+.rl-repair-preview { z-index: 10031; }
+/* Glass themes can style every [role=dialog] as a translucent sheet.
+   Here the dialog is the scrim. Only its inner panel should blur the page. */
+:is(#rl-main-panel.rl-main-panel-overlay, .rl-modal.rl-repair-preview)[role="dialog"] {
+  background: rgb(6 14 21 / 50%) !important;
+  color: var(--rl-ink) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+@supports (color: rgb(from white r g b / max(alpha, .9))) {
+  :is(#rl-main-panel, .rl-repair-preview)[data-rl-theme="host"] {
+    --rl-surface: rgb(from var(--SmartThemeBlurTintColor, #20262b) r g b / max(alpha, .9));
+  }
+}
 :is(#rl-main-panel, .rl-repair-preview)[data-rl-theme="light"] {
   color-scheme: light;
   --SmartThemeBlurTintColor: #f7f8f6;
@@ -52,7 +64,6 @@ body.rl-main-panel-open { overflow: hidden; }
   --rl-soft: #eef1ec;
   --SmartThemeBodyColor: #1d2421;
   --SmartThemeBorderColor: #b5c2bd;
-  --SmartThemeCheckboxTickColor: #125846;
 }
 :is(#rl-main-panel, .rl-repair-preview)[data-rl-theme="dark"] {
   color-scheme: dark;
@@ -63,14 +74,14 @@ body.rl-main-panel-open { overflow: hidden; }
   --rl-soft: #222b28;
   --SmartThemeBodyColor: #e9eeeb;
   --SmartThemeBorderColor: #506462;
-  --SmartThemeCheckboxTickColor: #87e3ca;
+  --rl-on: #18796d;
 }
 #rl-main-panel #rl-theme {
   width: auto;
   flex: none;
   font-size: .9em;
   margin: 0;
-  padding-inline: 8px 16px;
+  padding-inline: 8px;
 }
 #rl-main-panel #rl-quick-setup {
   display: flex;
@@ -93,7 +104,7 @@ body.rl-main-panel-open { overflow: hidden; }
 @media (max-width: 374px) {
   #rl-main-panel .rl-layout-tools { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
-#rl-main-panel .rl-layout-tools button.menu_button { width: 100%; padding-inline: 3px; font-size: .88em; }
+#rl-main-panel .rl-layout-tools button.rl-button { width: 100%; padding-inline: 3px; font-size: .88em; }
 #rl-main-panel #rl-profile-layout { white-space: pre-wrap; tab-size: 2; line-height: 1.5; }
 .rl-main-panel,
 .rl-repair-preview .rl-modal-content {
@@ -111,7 +122,7 @@ body.rl-main-panel-open { overflow: hidden; }
   overflow: hidden;
 }
 :is(#rl-main-panel, .rl-repair-preview),
-:is(#rl-main-panel, .rl-repair-preview) * { box-sizing: border-box; }
+:is(#rl-main-panel, .rl-repair-preview) * { box-sizing: border-box; text-shadow: none; }
 .rl-main-panel-header, .rl-repair-preview .rl-modal-header {
   display: flex;
   flex: none;
@@ -125,6 +136,8 @@ body.rl-main-panel-open { overflow: hidden; }
 .rl-main-panel-header h3, .rl-repair-preview h3 {
   font-size: 1.15em;
   line-height: 1.3;
+  word-break: keep-all;
+  text-wrap: balance;
   margin: 0;
   color: inherit;
   font-weight: 650;
@@ -184,18 +197,26 @@ body.rl-main-panel-open { overflow: hidden; }
   min-width: 0;
   min-height: 42px;
   display: block;
-  border: 1px solid var(--rl-rule);
-  border-radius: 8px;
   font-size: var(--mainFontSize, 1rem);
   line-height: 1.45;
-  color: var(--rl-ink);
   padding: 8px 10px;
   text-align: start;
-  background-color: var(--rl-soft);
   box-shadow: none;
   text-overflow: ellipsis;
 }
-#rl-main-panel select { padding-inline-end: 22px; cursor: pointer; }
+/* Themes target every select and .text_pole with !important. Keep those
+   overrides local, including the arrow when a theme clears background images. */
+@layer qingjian-fields {
+  #rl-main-panel :is(select, textarea, input:not([type="checkbox"])) {
+    background: var(--rl-soft) !important;
+    color: var(--rl-ink) !important;
+    border: 1px solid var(--rl-field-border, var(--rl-rule)) !important;
+    border-radius: 8px !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+#rl-main-panel select { appearance: auto; cursor: pointer; }
 #rl-main-panel select option { color: var(--rl-ink); background: var(--rl-surface); }
 #rl-main-panel textarea { resize: vertical; min-height: 70px; font-family: var(--monoFontFamily, monospace); }
 #rl-main-panel .rl-actions, #rl-main-panel .rl-profile-block-actions, .rl-repair-preview .rl-modal-footer {
@@ -205,7 +226,8 @@ body.rl-main-panel-open { overflow: hidden; }
   gap: 9px;
 }
 #rl-main-panel .rl-repair-plan-section .rl-actions { margin-block: 10px 8px; }
-:is(#rl-main-panel, .rl-repair-preview) button.menu_button {
+:is(#rl-main-panel, .rl-repair-preview) button.rl-button {
+  font-family: inherit;
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -235,6 +257,7 @@ body.rl-main-panel-open { overflow: hidden; }
   flex: 1 1 8em;
 }
 :is(#rl-main-panel, .rl-repair-preview) :is(.rl-main-panel-header, .rl-modal-header) button {
+  flex: 0 0 44px;
   width: 44px;
   height: 44px;
   padding: 0;
@@ -243,7 +266,10 @@ body.rl-main-panel-open { overflow: hidden; }
   background: transparent;
 }
 :is(#rl-main-panel, .rl-repair-preview) button:disabled { opacity: .56; cursor: default; }
-:is(#rl-main-panel, .rl-repair-preview) :focus-visible,
+:is(#rl-main-panel, .rl-repair-preview) :focus-visible {
+  outline: 2px solid var(--rl-accent, currentColor) !important;
+  outline-offset: 2px;
+}
 #rl-wand-button:focus-visible, .rl-drawer-launcher:focus-visible {
   outline: 2px solid var(--rl-accent, currentColor);
   outline-offset: 2px;
@@ -315,39 +341,51 @@ body.rl-main-panel-open { overflow: hidden; }
   cursor: pointer;
 }
 #rl-main-panel .rl-switch { justify-content: space-between; font-weight: 550; }
-#rl-main-panel .rl-switch input[type="checkbox"] {
-  appearance: none;
+/* TT clips ::before into a tick. Themes may add a second tick on ::after.
+   Use the input background for the sliding thumb and native checks for choices. */
+#rl-main-panel input[type="checkbox"]::before,
+#rl-main-panel input[type="checkbox"]::after { content: none !important; display: none !important; }
+#rl-main-panel input[type="checkbox"] {
   display: block;
-  width: 42px;
-  height: 24px;
-  padding: 3px;
-  border: none;
-  border-radius: 15px;
+  margin: 0 !important;
+  padding: 0;
   box-shadow: none;
-  background: color-mix(in srgb, var(--rl-muted) 72%, transparent);
-  transition: background-color 160ms ease-out;
+  transform: none;
+  filter: none;
+  outline: none;
 }
-#rl-main-panel .rl-switch input[type="checkbox"]:checked { background: var(--rl-accent); }
-#rl-main-panel .rl-switch input[type="checkbox"]::before {
-  content: '';
-  display: block;
-  background: white;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  box-shadow: 0 1px 3px #0003;
-  transform: translateX(0);
-  transition: transform 160ms ease-out;
+#rl-main-panel .rl-switch input[type="checkbox"] {
+  --rl-track: color-mix(in srgb, var(--rl-muted) 80%, transparent);
+  --rl-thumb: 3px;
+  appearance: none !important;
+  width: 42px !important;
+  height: 24px !important;
+  min-width: 42px;
+  min-height: 24px;
+  border: none !important;
+  border-radius: 100px !important;
+  background: radial-gradient(circle, white 8.35px, transparent 9px)
+    var(--rl-thumb) center / 18px 18px no-repeat var(--rl-track) !important;
+  transition: background-color 160ms ease-out, background-position 160ms ease-out;
 }
-#rl-main-panel .rl-switch input[type="checkbox"]:checked::before { transform: translateX(18px); }
-#rl-main-panel .rl-switch input[type="checkbox"]::after { display: none; }
+#rl-main-panel .rl-switch input:checked {
+  --rl-track: var(--rl-on, #1f6e65);
+  --rl-thumb: calc(100% - 3px);
+}
 #rl-main-panel .rl-choice {
   gap: 13px;
   margin-inline: -6px;
   padding: 10px 6px;
   border-radius: 8px;
 }
-#rl-main-panel .rl-choice input { accent-color: var(--rl-accent); }
+#rl-main-panel .rl-choice input[type="checkbox"] {
+  appearance: auto !important;
+  width: max(18px, var(--mainFontSize, 1rem)) !important;
+  height: max(18px, var(--mainFontSize, 1rem)) !important;
+  border: revert !important;
+  background: revert !important;
+  accent-color: var(--rl-on, #1f6e65) !important;
+}
 #rl-main-panel .rl-choice svg {
   stroke: var(--rl-muted);
   stroke-linecap: round;
@@ -448,12 +486,16 @@ body.rl-main-panel-open { overflow: hidden; }
 #rl-main-panel :is(.rl-main-panel-header, .rl-main-panel-body) :is(.rl-note, small) { font-size: max(13px, .86em); }
 #rl-main-panel :is(button, select, label, input) { -webkit-tap-highlight-color: transparent; }
 @media (prefers-reduced-motion: reduce) {
-  #rl-main-panel .rl-tabs button, #rl-main-panel .rl-switch input[type="checkbox"],
-  #rl-main-panel .rl-switch input[type="checkbox"]::before { transition: none; }
+  #rl-main-panel .rl-tabs button, #rl-main-panel .rl-switch input[type="checkbox"] { transition: none; }
 }
 @media (forced-colors: active) {
-  #rl-main-panel .rl-switch input[type="checkbox"] { appearance: auto; }
-  #rl-main-panel .rl-switch input[type="checkbox"]::before { display: none; }
+  #rl-main-panel .rl-switch input[type="checkbox"] {
+    appearance: auto !important;
+    background: revert !important;
+    border: revert !important;
+    width: 24px !important;
+    min-width: 24px;
+  }
   #rl-main-panel .rl-tabs [aria-selected="true"] { border-color: Highlight; }
 }
 :is(#rl-main-panel, .rl-repair-preview) details { border-top: 1px solid var(--rl-rule); }
@@ -499,7 +541,7 @@ body.rl-main-panel-open { overflow: hidden; }
   border-radius: 8px;
   color: var(--rl-ink);
 }
-#rl-main-panel [aria-invalid="true"] { border-color: #d98b38; }
+#rl-main-panel [aria-invalid="true"] { --rl-field-border: #d98b38; border-color: #d98b38; }
 .rl-repair-preview .rl-modal-body { padding-block: 18px; }
 .rl-repair-preview .rl-modal-body > * + * { margin-top: 12px; }
 .rl-repair-preview .rl-modal-footer { padding: 14px var(--rl-pad); border-top: 1px solid var(--rl-rule); }
@@ -533,7 +575,7 @@ body.rl-main-panel-open { overflow: hidden; }
   #rl-main-panel .rl-pair { column-gap: 10px; }
   #rl-main-panel .rl-actions button { padding-inline: 10px; }
   #rl-main-panel .rl-choice { padding-block: 7px; }
-  #rl-main-panel .rl-options select { padding-inline: 6px 14px; font-size: 1em; }
+  #rl-main-panel .rl-options select { padding-inline: 6px; font-size: 1em; }
   #rl-main-panel #rl-home .rl-actions button { padding-inline: 8px; font-size: .9em; }
 }
 @media (max-width: 510px) {
@@ -545,8 +587,8 @@ body.rl-main-panel-open { overflow: hidden; }
   .rl-main-panel-header .rl-mark { display: none; }
   .rl-main-panel-header h3 { font-size: 1em; }
   #rl-main-panel .rl-pair:not(.rl-options), #rl-main-panel .rl-profile-block-grid { grid-template-columns: 1fr; }
-  #rl-main-panel .rl-options select { padding-inline: 5px 10px; }
+  #rl-main-panel .rl-options select { padding-inline: 5px; }
   #rl-main-panel .rl-active-profile { gap: 8px; font-size: .875em; }
-  #rl-main-panel .rl-active-profile select { padding-inline: 6px 14px; }
+  #rl-main-panel .rl-active-profile select { padding-inline: 6px; }
   #rl-main-panel .rl-profile-block-actions button { padding-inline: 7px; }
 }

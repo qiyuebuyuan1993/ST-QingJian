@@ -49,9 +49,27 @@ test('each setting has a unique id and the in-panel release notes contain just t
     for (const referenced of value.split(' ')) assert.ok(ids.includes(referenced), referenced);
   }
   const releases = template.split('id="rl-release-notes"')[1].split('</details>')[0];
-  assert.deepEqual([...releases.matchAll(/<h4>([.\d]+)<\/h4>/g)].map(match => match[1]), ['2.1.1','2.1.0']);
+  assert.deepEqual([...releases.matchAll(/<h4>([.\d]+)<\/h4>/g)].map(match => match[1]), ['2.1.2','2.1.1']);
+  assert.match(releases, /毛玻璃/);
   assert.match(releases, /最多等 3 秒/);
   assert.doesNotMatch(releases, /最多等 1 秒/);
+});
+
+test('settings and preview stay above the transparent host toolbar and its drawer', () => {
+  const css = readFileSync(new URL('../presentation/styles/main.css', import.meta.url), 'utf8');
+  const panel = Number(css.match(/\.rl-main-panel-overlay,\s*\.rl-repair-preview\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
+  const preview = Number(css.match(/\.rl-repair-preview\s*\{\s*z-index:\s*(\d+)/)?.[1]);
+  assert.ok(panel > 9999, 'the glass theme places its full-width toolbar at 9999');
+  assert.ok(preview > panel, 'preview closes independently above the panel');
+});
+
+test('the two switches do not use the host checkbox tick as a thumb', () => {
+  const template = readFileSync(new URL('../presentation/templates/settings.html', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../presentation/styles/main.css', import.meta.url), 'utf8');
+  assert.deepEqual([...template.matchAll(/<input id="([^"]+)" role="switch" type="checkbox"/g)].map(m => m[1]),
+    ['rl-enabled', 'rl-auto-fix']);
+  assert.match(css, /input\[type="checkbox"\]::before,\s*#rl-main-panel input\[type="checkbox"\]::after\s*\{[^}]*content:\s*none !important/);
+  assert.match(css, /\.rl-switch input\[type="checkbox"\]\s*\{[^}]*radial-gradient/);
 });
 
 test('complete example includes nested titles and two real time markers, while only rules persist', () => {

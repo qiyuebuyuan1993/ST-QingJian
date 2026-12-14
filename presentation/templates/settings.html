@@ -31,9 +31,9 @@
     </label>
     <p id="rl-scope-help" class="rl-note" role="status"></p>
     <div class="rl-actions">
-      <button id="rl-begin-preview" type="button" class="menu_button rl-primary" aria-describedby="rl-action-help" hidden>启用手动预览</button>
-      <button id="rl-manual-fix" class="menu_button rl-primary" type="button" disabled aria-describedby="rl-action-help">预览最新回复</button>
-      <button id="rl-undo-fix" class="menu_button" type="button" disabled aria-describedby="rl-undo-help">撤销修复</button>
+      <button id="rl-begin-preview" type="button" class="rl-button rl-primary" aria-describedby="rl-action-help" hidden>启用手动预览</button>
+      <button id="rl-manual-fix" class="rl-button rl-primary" type="button" disabled aria-describedby="rl-action-help">预览最新回复</button>
+      <button id="rl-undo-fix" class="rl-button" type="button" disabled aria-describedby="rl-undo-help">撤销修复</button>
     </div>
     <p id="rl-action-help" class="rl-note" role="status"></p>
     <p id="rl-undo-help" class="rl-note" hidden>可撤销本次打开酒馆以来对最新回复的修复。手动编辑、换页或刷新后可能无法撤销。</p>
@@ -61,12 +61,12 @@
     <div class="rl-stack">
       <div class="rl-order-head">
         <h4>标签顺序</h4>
-        <button type="button" class="menu_button" id="rl-profile-detect">从最新回复识别</button>
+        <button type="button" class="rl-button" id="rl-profile-detect">从最新回复识别</button>
       </div>
       <p class="rl-note" id="rl-profile-order-hint">读取当前显示的 AI 回复，只填入标签和顺序。</p>
       <p id="rl-profile-order-status" class="rl-note" role="status" aria-live="polite"></p>
       <div id="rl-profile-order-list"></div>
-      <button type="button" id="rl-profile-try" class="menu_button">先用示例试试</button>
+      <button type="button" id="rl-profile-try" class="rl-button">先用示例试试</button>
       <p class="rl-note" id="rl-profile-order-scope">保存只更新档案，不会修改聊天。</p>
       <p id="rl-profile-messages" role="status"></p>
       <details id="rl-profile-layout-section">
@@ -74,10 +74,10 @@
         <div class="rl-stack">
           <p class="rl-note" id="rl-profile-layout-help">整段粘贴即可，不用敲空格。第一对外层标签包住正文，后面的组放在正文外。按标签配对识别层级，保存时只记结构和时间格式。</p>
           <div class="rl-layout-tools">
-            <button type="button" class="menu_button" id="rl-profile-example">填入示例</button>
-            <button type="button" class="menu_button" id="rl-profile-indent">自动缩进</button>
-            <button type="button" class="menu_button" id="rl-profile-fold">加折叠块</button>
-            <button type="button" class="menu_button" id="rl-profile-add-time">加时间</button>
+            <button type="button" class="rl-button" id="rl-profile-example">填入示例</button>
+            <button type="button" class="rl-button" id="rl-profile-indent">自动缩进</button>
+            <button type="button" class="rl-button" id="rl-profile-fold">加折叠块</button>
+            <button type="button" class="rl-button" id="rl-profile-add-time">加时间</button>
           </div>
           <label>排版示例<textarea id="rl-profile-layout" class="text_pole" rows="12" maxlength="24000" spellcheck="false" aria-describedby="rl-profile-layout-help rl-profile-layout-result" placeholder="&lt;content&gt;正文&lt;/content&gt;&#10;&lt;status&gt;状态栏&lt;/status&gt;"></textarea></label>
           <p class="rl-note" role="status" id="rl-profile-layout-result"></p>
@@ -87,9 +87,9 @@
         <summary>管理档案</summary>
         <div class="rl-stack">
           <div class="rl-actions">
-            <button type="button" class="menu_button" id="rl-profile-new">新建档案</button>
-            <button type="button" class="menu_button" id="rl-profile-copy">复制一份</button>
-            <button type="button" class="menu_button" id="rl-profile-remove" disabled>删除档案</button>
+            <button type="button" class="rl-button" id="rl-profile-new">新建档案</button>
+            <button type="button" class="rl-button" id="rl-profile-copy">复制一份</button>
+            <button type="button" class="rl-button" id="rl-profile-remove" disabled>删除档案</button>
           </div>
           <label>档案名称<input id="rl-profile-name" type="text" class="text_pole" maxlength="60" placeholder="例如 雨天日记" spellcheck="false"></label>
         </div>
@@ -101,7 +101,7 @@
           <label>整段清理<textarea id="rl-profile-reasoning-blocks" class="text_pole" rows="3" spellcheck="false" placeholder="think&#10;thinking&#10;konatan_planning~" aria-describedby="rl-profile-reasoning-blocks-help"></textarea></label>
           <p class="rl-note" id="rl-profile-reasoning-blocks-help">删除标签和里面的文字。落单的结束标签在正文或时间起点前时，连前面的残留一起删。已经进入正文或找不到起点时，只删结束标签。</p>
           <label>只删标签，保留文字<textarea id="rl-profile-reasoning-tags-only" class="text_pole" rows="2" spellcheck="false" placeholder="选填，例如 analysis_note"></textarea></label>
-          <button type="button" class="menu_button" id="rl-profile-default-tags">恢复默认推理标签</button>
+          <button type="button" class="rl-button" id="rl-profile-default-tags">恢复默认推理标签</button>
         </div>
       </details>
       <details id="rl-profile-legacy-body">
@@ -119,7 +119,7 @@
         <div class="rl-stack">
           <p class="rl-note">每组填一个好记的名字和首尾标记。两组都用 &lt;details&gt; 时，填标题标签 summary，再填各自的标题关键词来区分。</p>
           <div id="rl-profile-blocks-list"></div>
-          <button type="button" class="menu_button" id="rl-profile-add-block">再加一组</button>
+          <button type="button" class="rl-button" id="rl-profile-add-block">再加一组</button>
         </div>
       </details>
       <details id="rl-profile-time">
@@ -143,14 +143,14 @@
         </div>
       </details>
       <div class="rl-actions rl-save-row">
-        <button id="rl-profile-save" class="menu_button rl-primary" type="button">保存并使用</button>
-        <button id="rl-profile-discard" class="menu_button" type="button">放弃草稿</button>
+        <button id="rl-profile-save" class="rl-button rl-primary" type="button">保存并使用</button>
+        <button id="rl-profile-discard" class="rl-button" type="button">放弃草稿</button>
       </div>
     </div>
   </section>
   <section id="rl-more" role="tabpanel" aria-labelledby="rl-tab-more" hidden>
     <div id="rl-quick-setup">
-      <button type="button" class="menu_button" id="rl-repair-first" aria-describedby="rl-first-help">新回复先修复原文</button>
+      <button type="button" class="rl-button" id="rl-repair-first" aria-describedby="rl-first-help">新回复先修复原文</button>
       <span id="rl-first-help" class="rl-note">开启自动检查和推理清理，直接改新回复原文，其他已选项目也一起应用。</span>
     </div>
   <details>
@@ -179,22 +179,22 @@
       <h4>备份和迁移</h4>
       <p class="rl-note">导出已保存的修复方案和历法。导入前请先保存草稿，导入会替换当前方案。</p>
       <div class="rl-actions">
-        <button id="rl-sdc-export-config" type="button" class="menu_button">导出方案</button>
-        <button id="rl-sdc-import-config" type="button" class="menu_button">导入方案</button>
+        <button id="rl-sdc-export-config" type="button" class="rl-button">导出方案</button>
+        <button id="rl-sdc-import-config" type="button" class="rl-button">导入方案</button>
       </div>
       <h4>快捷回复按钮</h4>
       <p class="rl-note">在聊天页修复最新回复。不会发送消息或让 AI 重新生成。</p>
       <p id="rl-qr-status-text" role="status"></p>
-      <button id="rl-qr-install" type="button" class="menu_button">恢复快捷按钮</button>
+      <button id="rl-qr-install" type="button" class="rl-button">恢复快捷按钮</button>
       <details id="rl-diagnostics">
         <summary>排查问题</summary>
         <div class="rl-stack">
           <p class="rl-note">保留本次打开酒馆后的最近 200 条记录，包含流程状态和文本长度，不含正文、角色名或密钥。需要反馈时，请在刷新酒馆前下载。</p>
           <div class="rl-actions">
-            <button id="rl-diagnostics-refresh" type="button" class="menu_button">刷新状态</button>
-            <button id="rl-diagnostics-copy" type="button" class="menu_button">复制诊断</button>
-            <button id="rl-diagnostics-download" type="button" class="menu_button">下载诊断</button>
-            <button id="rl-diagnostics-clear" type="button" class="menu_button">清空记录</button>
+            <button id="rl-diagnostics-refresh" type="button" class="rl-button">刷新状态</button>
+            <button id="rl-diagnostics-copy" type="button" class="rl-button">复制诊断</button>
+            <button id="rl-diagnostics-download" type="button" class="rl-button">下载诊断</button>
+            <button id="rl-diagnostics-clear" type="button" class="rl-button">清空记录</button>
           </div>
           <p id="rl-diagnostics-status" role="status"></p>
           <pre id="rl-diagnostics-output"></pre>
@@ -204,20 +204,19 @@
         <summary>旧规则备份</summary>
         <p class="rl-note">旧版规则仅供查看，导入后也不会执行。</p>
         <p id="rl-legacy-backup-status"></p>
-        <button id="rl-legacy-backup-export" type="button" class="menu_button">导出旧规则</button>
+        <button id="rl-legacy-backup-export" type="button" class="rl-button">导出旧规则</button>
       </details>
     </div>
   </details>
   <details id="rl-release-notes">
-    <summary>版本更新说明 <small>2.1.1</small></summary>
+    <summary>版本更新说明 <small>2.1.2</small></summary>
     <div class="rl-stack">
+      <h4>2.1.2</h4>
+      <p>修复毛玻璃主题的透明顶栏和扩展抽屉挡住清笺的问题。点右上角 × 关闭面板。需要停用插件时，关闭「启用清笺」。</p>
+      <p>电脑和手机上的两个开关都用圆点表示状态，向右为开，向左为关。整理选项继续用方框勾选。预览、应用和关闭按钮在浅色、深色背景下更容易辨认。</p>
       <h4>2.1.1</h4>
       <p>开启「新回复先修复原文」后，如果你马上发送下一条消息，清笺会先看千千结是否还在忙。空闲就继续，忙时最多等 3 秒，减少上一楼摘要待补的情况。</p>
       <p>停止生成、切换聊天或切换候选回复会取消等待。无需调整设置。到达上限后仍可继续聊天，清笺不会替千千结补写摘要。</p>
-      <h4>2.1.0</h4>
-      <p>第一次使用可以一键启用手动预览。整理、标签排序和更多设置分开显示，操作前就能看到会改显示还是原文。</p>
-      <p>在「标签排序」里从最新回复识别结构。拖动左侧手柄或点上下箭头排序，再保存档案。保存不会改聊天，手动排版和旧档案仍然可用。</p>
-      <p>「更多」里的「新回复先修复原文」会在启用前确认。开启后会直接处理后续新回复，取消「自动检查新回复」可关闭。</p>
     </div>
   </details>
   </section>

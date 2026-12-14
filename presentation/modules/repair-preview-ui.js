@@ -9,9 +9,9 @@ export function openRepairPreview(html, isCurrent) {
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-label', '确认修复');
   overlay.innerHTML = `<div class="rl-modal-content">
-    <div class="rl-modal-header"><h3>确认修复</h3><button type="button" class="menu_button" data-action="cancel" aria-label="关闭修复预览">×</button></div>
+    <div class="rl-modal-header"><h3>确认修复</h3><button type="button" class="rl-button" data-action="cancel" aria-label="关闭修复预览">×</button></div>
     <div class="rl-modal-body">${html}</div>
-    <div class="rl-modal-footer"><button type="button" class="menu_button rl-primary" data-action="apply">应用修复</button><button type="button" class="menu_button secondary" data-action="cancel">取消</button></div>
+    <div class="rl-modal-footer"><button type="button" class="rl-button rl-primary" data-action="apply">应用修复</button><button type="button" class="rl-button secondary" data-action="cancel">取消</button></div>
   </div>`;
   let resolve;
   let finished = false;
