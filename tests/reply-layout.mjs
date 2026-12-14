@@ -38,6 +38,66 @@ test('detects structure without retaining prose, reasoning, inline styling, code
     { ignore: ['推理'] }).text, /推理|test/);
 });
 
+test('a leading watermark is fixed, while its namesake after the body and both folds can move', () => {
+  const before = '<版权水印>页首声明</版权水印>';
+  const after = '<版权水印>页尾声明</版权水印>';
+  const body = [
+    '<content>', '<!-- SDC-start | date=1年夏6日 | weekday=周六 | time=20:10 -->',
+    '<!-- 测试 <忽略> -->', '示例正文',
+    '<status_qyl><details><summary style="list-style:none;">附录</summary>甲</details></status_qyl>',
+    '<!-- SDC-end | date=1年夏6日 | weekday=周六 | time=20:35 -->', '</content>',
+  ].join('\n');
+  const first = '<details><summary>标题一</summary>乙</details>';
+  const second = '<details><summary>标题二</summary>丙</details>';
+  const withTail = (...blocks) => [before, body, blocks.join('\n\n---\n\n')].join('\n');
+  const original = withTail(after, first, second);
+  const draft = detectReplyLayout(original, { bodyOpen: '<content>' });
+  assert.equal(draft.ok, true, draft.error);
+  assert.equal(draft.prefixCount, 1);
+  assert.equal(draft.layout.body.open, '<content>');
+  assert.doesNotMatch(draft.text, /声明|示例正文|标题|附录|甲|乙|丙|style|忽略|SDC/);
+  assert.deepEqual(layoutGroups(draft.text).map(g => g.items.map(i => [i.name, i.count])),
+    [[['status_qyl', 1]], [['版权水印', 1], ['details', 2]]]);
+  assert.equal(draft.layout.inside[0].children[0].children[0].name, 'summary');
+  const moved = moveLayoutGroup(draft.text, 1, 1, 0);
+  assert.equal(moved.ok, true, moved.error);
+  for (const [layout, expected] of [[draft.text, original], [moved.text, withTail(first, second, after)]]) {
+    const checked = validateStructureProfile({ id: 'test', name: '测试', layout, time: { mode: 'sdc' },
+      auxiliaries: ['<版权水印>', '<details>'] });
+    assert.equal(checked.ok, true, checked.error);
+    for (const repairSdcBoundary of [false, true]) {
+      const settings = { structureProfiles: [checked.profile], structureProfileId: checked.profile.id,
+        repairDetailsOrder: true, repairSdcBoundary };
+      const result = transformContent(original, settings);
+      assert.deepEqual(result.warnings, []);
+      assert.equal(result.content, expected);
+      assert.equal(transformContent(expected, settings).content, expected);
+    }
+  }
+});
+
+test('detection starts at the configured or recognized body without treating the preface as a rule', () => {
+  const prefix = '<think><draft>忽略</draft></think><页眉><图标>甲</图标></页眉><声明>乙</声明>';
+  for (const [name, bodyOpen] of [['特写', '<特写>'], ['story', '<content>'], ['content', '']]) {
+    const source = prefix + '<' + name + ' class="a"><状态>丙</状态></' + name + '><选项>丁</选项>';
+    const result = detectReplyLayout(source, { bodyOpen });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.prefixCount, 2);
+    assert.equal(result.text, '<' + name + '>\n  <状态></状态>\n</' + name + '>\n<选项></选项>');
+  }
+  for (const source of [
+    prefix + '<content>只有文字</content>',
+    prefix + '<content><x></x></content><content></content>',
+    '<页眉><content>甲</content></页眉><content><x></x></content>',
+    '<页眉>未闭合<content><x></x></content>',
+    prefix + '<未知>甲</未知><选项>乙</选项>',
+  ]) {
+    const result = detectReplyLayout(source, { bodyOpen: '<content>' });
+    assert.equal(result.ok, false);
+    assert.equal(result.text, undefined);
+  }
+});
+
 test('recognition respects custom reasoning names accepted by the profile editor', () => {
   const reply = '<content><konatan_planning~><internal>secret</internal></konatan_planning~>' +
     '<plan><private>draft</private></plan><status>好</status><choices>去</choices></content>';

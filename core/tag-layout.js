@@ -185,21 +185,29 @@ export function detectReplyLayout(source, { bodyOpen = '', ignore = [] } = {}) {
     ?? roots.find(node => ['content', 'body', 'story', '正文', 'main'].includes(node.open.name))
     ?? (roots.length === 1 && !['details', 'summary'].includes(roots[0].open.name)
       && roots[0].children.length ? roots[0] : null);
-  if (!body || body !== roots[0]) return fail('无法确定正文范围。请检查档案的正文标记，或手动粘贴示例。');
+  if (!body) return fail('找不到正文标签。请检查档案的正文标记，或从正文开始标签起手动粘贴示例。');
+  // A saved layout starts at the body. Keep headers out of the rules even
+  // when a block after the body has the same name as one of those headers.
+  const prefixCount = roots.indexOf(body);
+  const containsBody = node => !skip.has(node.open.name) &&
+    (node.open.name === body.open.name || node.children.some(containsBody));
+  if (roots.slice(0, prefixCount).some(containsBody)) {
+    return fail('正文标签出现多次。请在手动编辑里只保留一组正文标签。');
+  }
   const strip = (node, depth) => {
     if (skip.has(node.open.name)) return '';
     if (depth > MAX_DEPTH) throw new Error('标签嵌套超过 10 层，请先简化示例。');
     return openTag(node.open) + node.children.map(child => strip(child, depth + 1)).join('') + closeTag(node.open);
   };
   let minimal;
-  try { minimal = roots.map(node => strip(node, 1)).join('\n'); }
+  try { minimal = roots.slice(prefixCount).map(node => strip(node, 1)).join('\n'); }
   catch (error) { return fail(error.message); }
   const result = parseTagLayout(minimal);
   if (!result.ok) return result;
   if (!result.layout.inside.length && !result.layout.outside.length) {
-    return fail('正文里没有找到成对的结构块。');
+    return fail('正文内和正文后都没有找到成对的结构块。');
   }
-  return result;
+  return { ...result, prefixCount };
 }
 
 // Make a separate sortable list per parent. Older layouts cannot distinguish

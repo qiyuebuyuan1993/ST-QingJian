@@ -1,4 +1,4 @@
-// 清笺 · 回复整理 2.1.3 — based on Response Linter by shin/il1umi.
+// 清笺 · 回复整理 2.1.4 — based on Response Linter by shin/il1umi.
 // Modified by qiyuebuyuan1993 on 2026-12-14. See README.md and LICENSE.
 // Only the three structure-repair features, editable reply-structure profiles,
 // calendar awareness, Quick Reply/wand/drawer entry points and manual/auto
@@ -875,9 +875,9 @@ async function initialize() {
     syncSettings();
     if (!loadedSettings) setTimeout(syncSettings, 5000);
 
-    window.ResponseLinter.version = '2.1.3';
+    window.ResponseLinter.version = '2.1.4';
     window.ResponseLinter.backendController = backendController;
-    console.info('[ST-QingJian] 2.1.3 初始化完成');
+    console.info('[ST-QingJian] 2.1.4 初始化完成');
   } catch (error) {
     console.error('[ST-QingJian] 扩展初始化失败:', error);
     showSettingsToast('error', '清笺加载失败');
@@ -887,6 +887,6 @@ async function initialize() {
 
 if (!window.STQingJian && !skipLegacy()) {
   window.STQingJian = {};
-  console.info('[ST-QingJian] 2.1.3 index loaded');
+  console.info('[ST-QingJian] 2.1.4 index loaded');
   jQuery(initialize);
 }

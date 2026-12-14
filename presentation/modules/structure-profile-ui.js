@@ -302,7 +302,8 @@ export class StructureProfileUI {
     input.value = result.text;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     const count = result.layout.inside.length + result.layout.outside.length;
-    this.order.announce('已填入 ' + count + ' 个顶层标签块。');
+    const prefix = result.prefixCount ? '正文前的 ' + result.prefixCount + ' 个标签块保留原位。' : '';
+    this.order.announce('已填入 ' + count + ' 个顶层标签块。' + prefix);
   }
 
   editLayout(action) {
