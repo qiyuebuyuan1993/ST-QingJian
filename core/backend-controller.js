@@ -1,8 +1,9 @@
-import { getFreshContext } from './host-context.js';
+import { getFreshContext, latestAIEntry } from './host-context.js';
 import { buildRepairPlan, hasEnabledFeature } from './repair-service.js';
 import { fixCoordinator } from './fix-coordinator.js';
 import { messageHandler } from './message-handler.js';
 import { messageModifier } from './message-modifier.js';
+import { migrateWriteScope } from './settings-bootstrap.js';
 
 export class BackendController {
   isInitialized = false;
@@ -18,13 +19,16 @@ export class BackendController {
 
   currentSettings() {
     const fresh = getFreshContext()?.extensionSettings?.[this.extensionName];
-    return { ...this.settings, ...fresh };
+    const current = { ...this.settings, ...fresh };
+    migrateWriteScope(current);
+    return current;
   }
 
   get isRunning() { return messageHandler.isListening; }
 
   updateSettings(settings) {
-    this.settings = settings || {};
+    this.settings = { ...settings };
+    migrateWriteScope(this.settings);
     this.isInitialized = true;
     fixCoordinator.updateSettings(this.settings, () => this.currentSettings());
     this.listen(this.settings.enabled === true && this.settings.autoFix === true && hasEnabledFeature(this.settings));
@@ -85,6 +89,14 @@ export class BackendController {
     } catch (error) {
       return { success: false, reason: '修复过程出错', error: error.message };
     }
+  }
+
+  async previewSourceDisplay() {
+    const latest = latestAIEntry(getFreshContext());
+    if (!latest) return { success: false, reason: '没有找到 AI 回复。' };
+    const { message, index } = latest;
+    return messageModifier.modifyMessage(message.id ?? index, message.mes, 'restore-source-display',
+      true, message.extra?.display_text);
   }
 
   previewLatestFix() {

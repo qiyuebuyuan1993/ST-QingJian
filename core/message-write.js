@@ -1,32 +1,33 @@
-import { getFreshContext, isCurrentMessageTarget, isStreamingContext, repairTarget, sameMessageState } from './host-context.js';
+import { getFreshContext, isCurrentMessageTarget, isStreamingContext, memoryActive, sameMessageState } from './host-context.js';
 import { ownsWriteLease } from './message-write-lease.js';
 import { recordDiagnostic } from './diagnostics.js';
+import { writeDisplay } from './display-text.js';
+import { rewriteBusy, rewriteJob } from './tuiqiao.js';
 
-// These are the only fields owned by a repair. Keep memory metadata, unrelated
-// display fields, other swipes and their swipe_info intact.
-function setDisplay(message, state) {
-  if (state.hasDisplay) {
-    message.extra ??= {};
-    if (!Object.hasOwn(message.extra, 'display_text') || message.extra.display_text !== state.display) {
-      message.extra.display_text = state.display;
-    }
-  } else if (message.extra) {
-    delete message.extra.display_text;
-    if (!state.hasExtra && !Object.keys(message.extra).length) delete message.extra;
+function writeSwipeDisplay(extra, state) {
+  if (!extra) return;
+  if (extra.display_text !== state.swipeDisplay) {
+    if (state.swipeDisplay === undefined) delete extra.display_text;
+    else extra.display_text = state.swipeDisplay;
   }
 }
 
 export function applyText(message, state) {
   if (message.mes !== state.mes) message.mes = state.mes;
-  setDisplay(message, state);
+  writeDisplay(message, state);
+  const selected = state.hasSwipe && message.swipe_info?.[state.swipeId]?.extra;
+  if (selected && selected !== message.extra) writeSwipeDisplay(selected, state);
   if (state.hasSwipe && message.swipes[state.swipeId] !== state.swipe) message.swipes[state.swipeId] = state.swipe;
 }
 
 export function rollbackText(message, before, after) {
   if (message.swipe_id !== after.swipeId) return;
+  const ownsDisplay = Object.hasOwn(message.extra || {}, 'display_text') === after.hasDisplay &&
+    message.extra?.display_text === after.display;
   if (after.mes !== before.mes && message.mes === after.mes) message.mes = before.mes;
-  if (Object.hasOwn(message.extra || {}, 'display_text') === after.hasDisplay &&
-      message.extra?.display_text === after.display) setDisplay(message, before);
+  if (message.mes === before.mes && ownsDisplay) writeDisplay(message, before);
+  const extra = after.hasSwipe && message.swipe_info?.[after.swipeId]?.extra;
+  if (extra && extra !== message.extra && message.mes === before.mes && extra.display_text === after.swipeDisplay) writeSwipeDisplay(extra, before);
   if (after.hasSwipe && after.swipe !== before.swipe && message.swipes === after.swipes &&
       message.swipes[after.swipeId] === after.swipe) message.swipes[after.swipeId] = before.swipe;
 }
@@ -62,22 +63,26 @@ function notifyDecorators(index) {
   } catch (error) { warn(error); return false; }
 }
 
-function blockedByMemory({ boundary, index, message }, scope) {
-  if (!repairTarget(scope.mode).memoryActive) return;
-  if (scope.mode === 'auto') return '千千结刚刚启用，请重新预览。原文未修改。';
-  const busy = globalThis.qqj_v3_public_bridge_v1?.getStudioRewriteBlocker?.({
-    chat: boundary.chat, messageId: index, message,
-  });
-  if (busy) return '千千结正在核对记忆，请稍后再改原文，或选择只改显示。';
+function blockedByMemory({ boundary, index, message }) {
+  const unavailable = '千千结尚未就绪，原文未改。请稍后重试。';
+  try {
+    const bridge = globalThis.qqj_v3_public_bridge_v1;
+    if (!bridge) return;
+    const status = bridge.getStatus?.()?.status;
+    if (status === 'disabled') return;
+    if (status && status !== 'ready') return unavailable;
+    const busy = bridge.getStudioRewriteBlocker?.({ chat: boundary.chat, messageId: index, message });
+    if (busy) return '千千结正在核对记忆，原文未改。请稍后重试。';
+  } catch { return unavailable; }
 }
 
 // Manual, confirmed, fallback and undo writes share one checked transition.
 // New replies use applyText synchronously and leave rendering/saving to TT.
-export async function saveChange({ target, messageId, before, after, scope }, lease, activeWrites, allowed) {
+export async function saveChange({ target, messageId, before, after }, lease, activeWrites, allowed) {
   const { index, message, boundary, swipe } = target;
   const { chat, chatId } = boundary;
   const detail = { messageId, chat, chatId, message };
-  const displayOnly = before.mes === after.mes && before.swipe === after.swipe;
+  const sourceChanged = before.mes !== after.mes || before.swipe !== after.swipe;
   const current = () => {
     const ctx = getFreshContext();
     return isCurrentMessageTarget(target, ctx) && !isStreamingContext(ctx) &&
@@ -92,6 +97,9 @@ export async function saveChange({ target, messageId, before, after, scope }, le
     if (!saveStarted && !allowed()) {
       throw Object.assign(new Error('设置已变化，本次修复已取消'), { conflict: true });
     }
+    if (!saveStarted && rewriteJob(getFreshContext(), index)) {
+      throw Object.assign(new Error(rewriteBusy), { conflict: true });
+    }
   };
 
   let wrote = false, saveStarted = false, success = false, restored = false;
@@ -100,7 +108,7 @@ export async function saveChange({ target, messageId, before, after, scope }, le
   try {
     check(before);
     document.dispatchEvent(new CustomEvent('responseLinter.messageWriteStarted', { detail }));
-    const blocked = !displayOnly && blockedByMemory(target, scope);
+    const blocked = sourceChanged && blockedByMemory(target);
     if (blocked) return { success: false, metadata: { reason: blocked } };
     check(before);
     wrote = true;
@@ -139,6 +147,6 @@ export async function saveChange({ target, messageId, before, after, scope }, le
     const notified = (success || restored) && current() && sameMessageState(message, success ? after : before)
       && notifyDecorators(index);
     recordDiagnostic('write.finished', { swipeId: swipe, success, owner: 'response-linter', notified,
-      displayOnly, memoryActive: scope.memoryActive });
+      sourceChanged, memoryActive: memoryActive() });
   }
 }

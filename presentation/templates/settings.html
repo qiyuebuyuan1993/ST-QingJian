@@ -42,16 +42,9 @@
     </div>
     <div class="rl-pair rl-options">
       <label>处理方式
-        <select id="rl-default-auto-fix-action" aria-describedby="rl-action-help">
+        <select id="rl-default-auto-fix-action" aria-describedby="rl-action-help rl-scope-help">
           <option value="preview">先预览再确认</option>
           <option value="apply">直接应用</option>
-        </select>
-      </label>
-      <label>修改范围
-        <select id="rl-write-scope" aria-describedby="rl-scope-help">
-          <option value="auto">自动选择</option>
-          <option value="display">只改显示</option>
-          <option value="source">同时改原文</option>
         </select>
       </label>
     </div>
@@ -63,7 +56,7 @@
         <h4>标签顺序</h4>
         <button type="button" class="rl-button" id="rl-profile-detect">从最新回复识别</button>
       </div>
-      <p class="rl-note" id="rl-profile-order-hint">读取当前显示的 AI 回复，只填入标签和顺序。</p>
+      <p class="rl-note" id="rl-profile-order-hint">读取最新一条 AI 回复的原文，只填入标签和顺序。</p>
       <p id="rl-profile-order-status" class="rl-note" role="status" aria-live="polite"></p>
       <div id="rl-profile-order-list"></div>
       <button type="button" id="rl-profile-try" class="rl-button">先用示例试试</button>
@@ -186,6 +179,9 @@
       <p class="rl-note">在聊天页修复最新回复。不会发送消息或让 AI 重新生成。</p>
       <p id="rl-qr-status-text" role="status"></p>
       <button id="rl-qr-install" type="button" class="rl-button">恢复快捷按钮</button>
+      <h4>编辑后仍显示旧内容</h4>
+      <p class="rl-note" id="rl-restore-help">如果最新一条 AI 回复看不到改动或生图 TAG，可先预览酒馆原文。确认后会移除当前显示副本，包括可能存在的译文。可在「整理回复」里撤销。</p>
+      <button id="rl-restore-display" type="button" class="rl-button" aria-describedby="rl-restore-help">恢复原文显示</button>
       <details id="rl-diagnostics">
         <summary>排查问题</summary>
         <div class="rl-stack">
@@ -209,13 +205,16 @@
     </div>
   </details>
   <details id="rl-release-notes">
-    <summary>版本更新说明 <small>2.1.5</small></summary>
+    <summary>版本更新说明 <small>2.1.6</small></summary>
     <div class="rl-stack">
+      <h4>2.1.6</h4>
+      <p>和推敲 0.38.0 一起用时，清笺等改写完成后再按最新正文预览或排序。等待中手改文字、换页或继续发言会取消本次整理。无法确认保存时会提醒你手动检查。</p>
+      <p>排序和清理现在都会修改聊天原文，同步当前候选回复。修复了推敲改文、清笺排序后，小铅笔编辑和生图 TAG 仍显示旧内容的问题。</p>
+      <p>原先选「只改显示」的用户会转为「先预览再确认」。需要自动改原文时，请开启「自动检查新回复」并选「直接应用」。</p>
+      <p>旧版整理过的最新回复若仍显示旧内容，请到「更多 → 高级 / 帮助 → 恢复原文显示」，核对后再应用。</p>
       <h4>2.1.5</h4>
       <p>正文内和正文后的折叠块都逐个显示标题和序号了。同一层有两块以上时，可拖动手柄或点箭头排序。标题重复或缺失时，可对照内容片段辨认。</p>
       <p>没有独立 id 的同层折叠块，只有标题都能一一对应时才会互换。标题变化时保留原先后。档案只保存标题指纹，预览文字不会写入档案。</p>
-      <h4>2.1.4</h4>
-      <p>正文前有版权水印等标签块时，也能从最新回复识别标签顺序了。正文前的块保留原位，正文后的同名水印仍可单独排序。</p>
     </div>
   </details>
   </section>

@@ -1,11 +1,11 @@
-import { getFreshContext, repairTarget, chatIdentity, isStreamingContext, currentGenerationEpoch } from './host-context.js';
+import { getFreshContext, memoryActive, chatIdentity, isStreamingContext, currentGenerationEpoch } from './host-context.js';
 import { messageModifier } from './message-modifier.js';
 import { fixCoordinator } from './fix-coordinator.js';
 import { messageHandler } from './message-handler.js';
 import { getDiagnostics } from './diagnostics.js';
 
 let lastChat, lastId, session = 0;
-export function diagnosticSnapshot(settings = {}, version = globalThis.ResponseLinter?.version || '2.1.5') {
+export function diagnosticSnapshot(settings = {}, version = globalThis.ResponseLinter?.version || '2.1.6') {
   const ctx = getFreshContext();
   if (ctx?.chat !== lastChat || chatIdentity(ctx) !== lastId) {
     lastChat = ctx?.chat; lastId = chatIdentity(ctx); session++;
@@ -21,7 +21,7 @@ export function diagnosticSnapshot(settings = {}, version = globalThis.ResponseL
     plugin: '清笺 · 回复整理', version,
     privacy: '只记录流程状态、匿名会话编号和长度，不含正文、角色名、聊天 ID、密钥或档案内容。',
     status: { session, enabled: settings.enabled === true, autoFix: settings.autoFix === true,
-      ...repairTarget(settings.writeScope),
+      memoryActive: memoryActive(),
       previewMode: settings.defaultAutoFixAction === 'preview',
       streaming: isStreamingContext(ctx), epoch: currentGenerationEpoch(),
       messageIndex: index, swipeId: Number.isInteger(message?.swipe_id) ? message.swipe_id : null,

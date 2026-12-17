@@ -3,12 +3,12 @@
 // rule templates, wizards or the old auto-fix strategy engine. Only the three
 // structure switches and the active reply-structure profile are considered.
 import { resolveCalendarSource } from './calendar-engine.js';
+import { sameDisplay } from './display-text.js';
 import { readFeatureSettings } from './feature-settings.js';
 import {
   findMessage,
   getFreshContext,
   isStreamingContext,
-  repairInput,
   messageSwipeId,
   snapshotMessage,
   captureAutoTarget,
@@ -181,7 +181,7 @@ export function buildRepairPlan({
   if (message.is_user || message.is_system) {
     return { success: false, reason: '只能修复 AI 回复消息。', warnings: [] };
   }
-  const content = repairInput(message, settings?.writeScope);
+  const content = message.mes;
   if (typeof content !== 'string') {
     return { success: false, reason: '消息内容不是文本。', warnings: [] };
   }
@@ -193,6 +193,10 @@ export function buildRepairPlan({
   }
   const feature = transformContent(content, settings, context);
   const warnings = [...feature.warnings];
+  const reviewDisplay = !!expectedState.display && !sameDisplay(expectedState.display, expectedState.mes);
+  if (reviewDisplay) warnings.push(feature.content === content
+    ? '原文无需修复。若仍显示旧文字，可到「更多 → 高级 / 帮助」预览并恢复原文显示。'
+    : '当前显示和原文不同。修复将以原文为准，并移除这条回复的显示副本。请先确认是否需要保留译文。');
 
   if (feature.content === content) {
     const reason = warnings.length ? warnings[0] : '未发现可修复的问题。';
@@ -219,6 +223,7 @@ export function buildRepairPlan({
     swipeId,
     content,
     fixedContent: feature.content,
+    reviewDisplay,
     strategy: feature.strategies.join(' | ') || FEATURE_STRATEGIES.boundary,
     strategies: feature.strategies,
     warnings: [...new Set(warnings)],

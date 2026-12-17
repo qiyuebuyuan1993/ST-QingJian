@@ -75,7 +75,7 @@ export function createLayoutOrder(list, input, status, hint) {
     setFolds(order.folds);
     foldKeys = order.foldKeys;
     const movable = groups.some(({ items }) => items.some((_, i) => canStep(items, i, 1)));
-    hint.textContent = !groups.length ? '读取当前显示的 AI 回复，只填入标签和顺序。'
+    hint.textContent = !groups.length ? '读取最新一条 AI 回复的原文，只填入标签和顺序。'
       : movable ? '拖动手柄或点箭头调整同层顺序，子标签一起移动。'
       : '正文内外分开排列。';
     if (groups.some(group => group.items.some(item => item.count > 1))) {

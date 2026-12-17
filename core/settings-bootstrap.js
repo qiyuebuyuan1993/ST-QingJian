@@ -6,11 +6,19 @@ import { migrateStructureProfileSettings } from './structure-profiles.js';
 export function defaultSettings() {
   return {
     enabled: false, autoFix: false, defaultAutoFixAction: 'preview',
-    writeScope: 'auto', panelTheme: 'host',
+    panelTheme: 'host',
     ...FEATURE_DEFAULTS,
     structureProfilesVersion: 1, structureProfiles: [], structureProfileId: '',
     quickReplyInstall: defaultQuickReplyInstallState(),
   };
+}
+
+// Never turn permission to change only the display into permission to edit the chat automatically.
+export function migrateWriteScope(settings) {
+  if (!Object.hasOwn(settings, 'writeScope')) return false;
+  if (settings.writeScope === 'display') settings.defaultAutoFixAction = 'preview';
+  delete settings.writeScope;
+  return true;
 }
 
 const hasSettings = value => !!value && typeof value === 'object' &&
@@ -31,7 +39,8 @@ export function restoreSettings(stored, accountStorage) {
   const stripped = stripActiveLegacyRules(settings);
   const migration = migrateStructureProfileSettings(settings);
   Object.assign(settings, migration.fields);
+  const scopeMigrated = migrateWriteScope(settings);
   const invalidAction = !['apply', 'preview'].includes(settings.defaultAutoFixAction);
   if (invalidAction) settings.defaultAutoFixAction = 'preview';
-  return { settings, changed: settings !== stored || archive.archived || stripped || migration.migrated || invalidAction };
+  return { settings, changed: settings !== stored || archive.archived || stripped || migration.migrated || scopeMigrated || invalidAction };
 }

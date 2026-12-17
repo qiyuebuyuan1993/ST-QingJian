@@ -53,7 +53,7 @@ const FIELD_RULES = Object.freeze([
   ['autoFix', 'boolean'],
   ['streaming', 'boolean'],
   ['success', 'boolean'],
-  ['displayOnly', 'boolean'],
+  ['sourceChanged', 'boolean'],
   ['memoryActive', 'boolean'],
   ['notified', 'boolean'],
   ['conflict', 'boolean'],

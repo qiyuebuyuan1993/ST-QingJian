@@ -357,7 +357,7 @@ test('两个开关独立且默认关闭；无用户规则的手动修复仅走 m
   assert.ok(message.mes.includes('<版权水印>water</版权水印>'));
   assert.equal(message.extra.reasoning, 'host-owned');
   assert.equal(message.extra.keep, 1);
-  assert.equal(message.extra.display_text, message.mes);
+  assert.equal(Object.hasOwn(message.extra, 'display_text'), false);
   assert.equal(message.swipes[0], message.mes);
   assert.equal(saves, 1);
   assert.equal(controller.canUndoFix('0'), true);

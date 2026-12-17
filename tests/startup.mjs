@@ -64,3 +64,21 @@ test('empty namespaces restore the account backup once, including profiles, comm
     assert.equal(fresh.defaultAutoFixAction, 'preview');
   }
 });
+
+for (const writeScope of ['display', 'auto', 'source', undefined]) {
+  test('migrate from ' + (writeScope ?? 'default') + ' settings once in both storage paths', async () => {
+    const { defaultSettings, restoreSettings } = await import('../core/settings-bootstrap.js');
+    assert.equal(Object.hasOwn(defaultSettings(), 'writeScope'), false);
+    for (const backup of [true, false]) for (const action of ['apply', 'preview']) {
+      const old = { ...defaultSettings(), enabled: true, autoFix: true, defaultAutoFixAction: action };
+      if (writeScope) old.writeScope = writeScope;
+      const { settings, changed } = restoreSettings(backup ? {} : old, { getItem: () => JSON.stringify(old) });
+      assert.equal(Object.hasOwn(settings, 'writeScope'), false);
+      assert.equal(settings.defaultAutoFixAction, writeScope === 'display' ? 'preview' : action);
+      assert.equal(settings.autoFix, true);
+      if (writeScope || backup) assert.ok(changed);
+      if (writeScope === 'display') settings.defaultAutoFixAction = 'apply';
+      assert.equal(restoreSettings(settings).changed, false);
+    }
+  });
+}

@@ -407,10 +407,9 @@ body.rl-main-panel-open { overflow: hidden; }
 #rl-main-panel .rl-choice small { margin-top: 2px; }
 #rl-main-panel #rl-features-title { font-size: .96em; margin-bottom: 2px; }
 #rl-main-panel .rl-auto-row { border-top: 1px solid var(--rl-rule); padding-top: 9px; margin-top: 18px; font-size: .94em; }
-#rl-main-panel .rl-options { margin-block: 5px 9px; }
-#rl-main-panel #rl-scope-help.rl-writes-source { color: var(--rl-warning, var(--rl-ink)); }
+#rl-main-panel .rl-options { grid-template-columns: 1fr; margin-block: 5px 9px; }
+#rl-main-panel #rl-scope-help { margin-top: 11px; color: var(--rl-warning, var(--rl-ink)); }
 #rl-main-panel #rl-home { padding-bottom: 12px; }
-#rl-main-panel #rl-scope-help { margin-top: 11px; }
 #rl-main-panel #rl-profile-try { justify-self: stretch; width: 100%; border-style: dashed; }
 #rl-main-panel #rl-profile-editor .rl-save-row {
   position: sticky;

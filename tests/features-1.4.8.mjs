@@ -1013,10 +1013,12 @@ test('repair, undo and save rollback preserve memory extra keys, swipe_info, ina
   assert.ok(message.mes.includes('【结束：2年春1日·周一·00:00】'));
   assert.ok(message.content === undefined);
   assert.ok(message.mes.indexOf('<内心独白>') < message.mes.indexOf('<选项>'));
-  assert.equal(message.extra.display_text, message.mes);
+  assert.equal(Object.hasOwn(message.extra, 'display_text'), false);
   assert.equal(message.swipes[0], message.mes);
   assert.equal(message.swipes[1], inactive, 'inactive swipe bytes unchanged');
-  assert.deepEqual(message.swipe_info, swipeInfoBefore, 'swipe_info extras unchanged');
+  const expectedInfo = structuredClone(swipeInfoBefore);
+  delete expectedInfo[0].extra.display_text;
+  assert.deepEqual(message.swipe_info, expectedInfo, 'only the active duplicate display is removed');
   assert.deepEqual(__testContext.chatMetadata, metadataSnapshot, 'chat metadata untouched');
   assert.deepEqual({ ...message.extra, display_text: extraBefore.display_text }, extraBefore);
   assert.equal(message.extra.qianqianjie_floor.floorId, 'floor-message');

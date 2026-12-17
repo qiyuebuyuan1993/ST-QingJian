@@ -75,15 +75,12 @@ export class FixCoordinator {
         if (plan.message !== message || typeof plan.fixedContent !== 'string') return rejected('修复目标已变化');
         this.statistics.totalTasks++;
         const { content, fixedContent, strategy, expectedState, warnings } = plan;
-        const { writeScope, defaultAutoFixAction, autoFix } = plan.settings.raw;
-        const policy = { writeScope, defaultAutoFixAction, autoFix };
-        const preview = this.requireConfirmation || defaultAutoFixAction === 'preview';
+        const { defaultAutoFixAction, autoFix } = plan.settings.raw;
+        const policy = { defaultAutoFixAction, autoFix };
+        const preview = this.requireConfirmation || defaultAutoFixAction === 'preview' || plan.reviewDisplay;
         const applied = await messageModifier.modifyMessage(messageId, fixedContent, strategy,
-          preview, content, { lease, expectedState, warnings, writeScope, policy });
-        const displayWarning = automatic && applied.success && applied.displayOnly && writeScope !== 'display';
-        return { ...applied, reason: applied.metadata?.reason, warnings: displayWarning
-          ? [...warnings, '这次未能在收录前修复，只改了显示。模型仍能读到原文。需要清理时，请在千千结空闲后选「同时改原文」。']
-          : warnings };
+          preview, content, { lease, expectedState, warnings, policy });
+        return { ...applied, reason: applied.metadata?.reason, warnings };
       });
       if (result.success) {
         this.statistics.successfulFixes++;

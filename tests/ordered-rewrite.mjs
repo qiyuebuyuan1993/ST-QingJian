@@ -4,6 +4,9 @@ import { EventEmitter } from 'node:events';
 import { getMessageWriteCoordinator } from '../core/messageWriteCoordinator.js';
 import { messageModifier } from '../core/message-modifier.js';
 import { ensureRepairLifecycle } from '../core/repair-lifecycle.js';
+import { migrateWriteScope } from '../core/settings-bootstrap.js';
+import { detectReplyLayout, layoutOrder } from '../core/tag-layout.js';
+import { validateStructureProfile } from '../core/structure-profiles.js';
 import { getDiagnostics } from '../core/diagnostics.js';
 
 const raw = '<think>private</think><content>Very good.</content>';
@@ -26,6 +29,7 @@ function fixture(options = {}) {
   globalThis.qqj_v3_public_bridge_v1 = { getStatus: () => ({ status: 'ready' }) };
   const settings = { enabled: true, autoFix: true, defaultAutoFixAction: 'apply', writeScope: 'auto',
     removeLeakedReasoning: true, ...options };
+  migrateWriteScope(settings);
   const events = new HostEvents();
   const eventTypes = Object.fromEntries(('GENERATION_STARTED GENERATION_AFTER_COMMANDS GENERATION_ENDED GENERATION_STOPPED MESSAGE_RECEIVED ' +
     'STREAM_TOKEN_RECEIVED CHAT_CHANGED MESSAGE_SWIPED MESSAGE_EDITED MESSAGE_SENT CHARACTER_MESSAGE_RENDERED')
@@ -56,6 +60,34 @@ function fixture(options = {}) {
   return { ctx, settings, events, reply, stream, frames, start };
 }
 
+for (const streaming of [false, true]) {
+  test('direct mode sorts both sets of folds in the actual reply, stream=' + streaming, async () => {
+    const fold = (title, body) => '<details><summary>' + title + '</summary>' + body + '</details>';
+    const a = fold('心情', '甲'), b = fold('行程', '乙'), c = fold('心情', '丙'), d = fold('行程', '丁');
+    const expected = '<content>正文' + b + a + '</content>' + c + d;
+    const original = '<content>正文' + a + b + '</content>' + d + c;
+    const draft = detectReplyLayout(expected, { previews: true });
+    const { foldKeys } = layoutOrder(draft.text, draft.folds);
+    const { profile } = validateStructureProfile({ id: 'folds', name: '折叠', layout: draft.text, foldKeys });
+    const { events, reply, stream, start } = fixture({ repairDetailsOrder: true, removeLeakedReasoning: false,
+      structureProfiles: [profile], structureProfileId: profile.id });
+    await start(streaming);
+    if (streaming) {
+      await stream.onProgressStreaming(0, original, false);
+      assert.equal(reply.mes, original);
+      stream.isFinished = true;
+      await stream.onProgressStreaming(0, original, true);
+      await events.emit('GENERATION_ENDED', 1);
+    } else reply.mes = reply.swipes[0] = original;
+    await events.emit('MESSAGE_RECEIVED', 0, 'normal');
+    if (!streaming) await events.emit('GENERATION_ENDED', 1);
+    assert.equal(reply.mes, expected);
+    assert.deepEqual(reply.swipes, [expected, 'other']);
+    assert.deepEqual(reply.extra, { keep: 1 });
+    assert.equal(messageModifier.canUndo('0'), true);
+  });
+}
+
 test('the first closed body and final TT frame are clean before an early rewrite can read them', async () => {
   const { start, stream, frames, events, reply } = fixture({ repairSdcBoundary: true });
   await start();
@@ -72,6 +104,63 @@ test('the first closed body and final TT frame are clean before an early rewrite
   assert.deepEqual(reply.extra, { keep: 1 });
   assert.equal(messageModifier.canUndo('0'), true);
 });
+
+test('an already filtered final frame does not leave a duplicate that hides subsequent edits', async () => {
+  const { start, stream, events, reply } = fixture();
+  await start();
+  stream.isFinished = true;
+  await stream.onProgressStreaming(0, raw, true);
+  reply.extra.display_text = '\r\n' + clean + ' ';
+  reply.swipe_info = [{ extra: { display_text: clean, receipt: 7 } }, { extra: { display_text: 'other' } }];
+  await events.emit('GENERATION_ENDED', 1);
+  assert.equal(reply.mes, clean);
+  assert.deepEqual(reply.extra, { keep: 1 });
+  assert.deepEqual(reply.swipe_info, [{ extra: { receipt: 7 } }, { extra: { display_text: 'other' } }]);
+  assert.equal(messageModifier.canUndo('0'), true);
+  reply.mes = mapped;
+  assert.equal(reply.extra.display_text ?? reply.mes, mapped);
+  assert.equal(messageModifier.canUndo('0'), false);
+});
+
+test('a raw copy captured just before the last frame cannot hide the repaired body or a later TAG', async () => {
+  const { start, stream, events, reply, ctx } = fixture();
+  await start();
+  const repaints = [];
+  ctx.updateMessageBlock = (_, m) => repaints.push(m.extra.display_text ?? m.mes);
+  reply.extra.display_text = raw;
+  reply.swipe_info = [{ extra: { display_text: raw, receipt: 7 } }, { extra: { display_text: 'other' } }];
+  stream.isFinished = true;
+  await stream.onProgressStreaming(0, raw, true);
+  await events.emit('GENERATION_ENDED', 1);
+  await events.emit('MESSAGE_RECEIVED', 0, 'normal');
+  assert.deepEqual(repaints, [clean]);
+  assert.equal(reply.mes, clean);
+  assert.deepEqual(reply.extra, { keep: 1 });
+  assert.deepEqual(reply.swipe_info, [{ extra: { receipt: 7 } }, { extra: { display_text: 'other' } }]);
+  assert.ok(messageModifier.canUndo('0'));
+  reply.mes += '<bbi_image>sky</bbi_image>';
+  assert.equal(reply.extra.display_text ?? reply.mes, reply.mes);
+});
+
+for (const streaming of [false, true]) {
+  test('automatic repairs preserve an independent translation without using it as the source, stream=' + streaming, async () => {
+    const { events, reply, stream, start } = fixture();
+    await start(streaming);
+    reply.extra.display_text = '单独的译文';
+    reply.swipe_info = [{ extra: { display_text: '单独的译文' } }, {}];
+    if (streaming) {
+      stream.isFinished = true;
+      await stream.onProgressStreaming(0, raw, true);
+    } else reply.mes = reply.swipes[0] = raw;
+    await events.emit('MESSAGE_RECEIVED', 0, 'normal');
+    await events.emit('GENERATION_ENDED', 1);
+    assert.equal(reply.mes, clean);
+    assert.deepEqual(reply.swipes, [clean, 'other']);
+    assert.equal(reply.extra.display_text, '单独的译文');
+    assert.equal(reply.swipe_info[0].extra.display_text, '单独的译文');
+    assert.ok(messageModifier.canUndo('0'));
+  });
+}
 
 test('streaming request starts before the last frame and both TT final events deliver the mapped result', async () => {
   const { events, start, stream, ctx, reply } = fixture();

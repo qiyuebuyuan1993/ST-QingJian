@@ -57,24 +57,15 @@ export function latestAIEntry(ctx) {
 }
 
 export function messageContent(message) {
-  return message?.extra?.display_text ?? message?.mes ?? '';
+  return message?.mes ?? '';
 }
 
-// TT displays extra.display_text. Knots indexes the selected swipe or mes.
-// Consult only the public bridge's status, never the user's memory contents.
-export function repairTarget(scope) {
+// Read only the public status for scheduling, never the memory contents.
+export function memoryActive() {
   const bridge = globalThis.qqj_v3_public_bridge_v1;
-  let memoryActive = !!bridge;
-  if (bridge) {
-    try { memoryActive = bridge.getStatus?.()?.status !== 'disabled'; }
-    catch { /* Keep protecting the source during plug-in initialization. */ }
-  }
-  const mode = scope === 'source' || scope === 'display' ? scope : 'auto';
-  return { mode, memoryActive, displayOnly: mode === 'display' || (mode === 'auto' && memoryActive) };
-}
-
-export function repairInput(message, scope) {
-  return scope === 'source' ? message.mes : messageContent(message);
+  if (!bridge) return false;
+  try { return bridge.getStatus?.()?.status !== 'disabled'; }
+  catch { return true; }
 }
 
 export function messageSwipeId(message) {
@@ -85,10 +76,14 @@ export function messageSwipeId(message) {
 export function snapshotMessage(message) {
   const hasSwipe = Array.isArray(message?.swipes) && Number.isInteger(message.swipe_id)
     && message.swipe_id >= 0 && message.swipe_id < message.swipes.length;
+  const selected = hasSwipe ? message.swipe_info?.[message.swipe_id]?.extra : null;
+  const swipeExtra = selected === message?.extra ? null : selected;
   return {
     mes: message?.mes, hasExtra: !!message?.extra,
     hasDisplay: Object.prototype.hasOwnProperty.call(message?.extra || {}, 'display_text'),
-    display: message?.extra?.display_text, swipeId: message?.swipe_id,
+    display: message?.extra?.display_text,
+    swipeDisplay: swipeExtra?.display_text,
+    swipeId: message?.swipe_id,
     swipes: message?.swipes, hasSwipe,
     swipe: hasSwipe ? message.swipes[message.swipe_id] : undefined,
   };
@@ -99,7 +94,7 @@ export function sameMessageState(message, state) {
 }
 
 export function sameTextSnapshot(current, state) {
-  return !!state && ['mes', 'hasDisplay', 'display', 'swipeId', 'swipes', 'hasSwipe', 'swipe']
+  return !!state && ['mes', 'hasDisplay', 'display', 'swipeDisplay', 'swipeId', 'swipes', 'hasSwipe', 'swipe']
     .every(key => Object.is(current[key], state[key]));
 }
 

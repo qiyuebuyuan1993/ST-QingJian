@@ -45,12 +45,16 @@ test('each setting has a unique id and the in-panel release notes contain just t
   const template = readFileSync(new URL('../presentation/templates/settings.html', import.meta.url), 'utf8');
   const ids = [...template.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
   assert.equal(new Set(ids).size, ids.length);
+  assert.ok(!ids.includes('rl-write-scope'));
+  assert.doesNotMatch(template.split('id="rl-release-notes"')[0], /只改显示|同时改原文|修改范围/);
   for (const [, value] of template.matchAll(/(?:aria-describedby|aria-labelledby|for)="([^"]+)"/g)) {
     for (const referenced of value.split(' ')) assert.ok(ids.includes(referenced), referenced);
   }
   const releases = template.split('id="rl-release-notes"')[1].split('</details>')[0];
-  assert.deepEqual([...releases.matchAll(/<h4>([.\d]+)<\/h4>/g)].map(match => match[1]), ['2.1.5','2.1.4']);
-  assert.match(releases, /正文前的块保留原位/);
+  assert.deepEqual([...releases.matchAll(/<h4>([.\d]+)<\/h4>/g)].map(match => match[1]), ['2.1.6','2.1.5']);
+  assert.match(releases, /生图 TAG/);
+  assert.match(releases, /恢复原文显示/);
+  assert.match(releases, /只改显示.*先预览再确认/);
   assert.match(releases, /正文内和正文后的折叠块/);
   assert.match(releases, /标题指纹/);
 });

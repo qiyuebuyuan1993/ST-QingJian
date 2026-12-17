@@ -516,7 +516,7 @@ test('无用户规则时手动修复、撤销、预览确认、撤销均使用�
   const applied = await controller.triggerManualFix('0');
   assert.equal(applied.success, true);
   assert.equal(__testContext.chat[0].mes, expected);
-  assert.equal(__testContext.chat[0].extra.display_text, expected);
+  assert.equal(Object.hasOwn(__testContext.chat[0].extra, 'display_text'), false);
   assert.equal(__testContext.chat[0].swipes[0], expected);
   assert.equal(saves, 1);
   assert.equal(controller.canUndoFix('0'), true);
@@ -550,7 +550,7 @@ test('自动修复路径使用同一转换且只写一次；流式生成期间�
   __testContext.eventSource.emit('MESSAGE_RECEIVED', 0);
   await applied;
   assert.equal(__testContext.chat[0].mes, expected);
-  assert.equal(__testContext.chat[0].extra.display_text, expected);
+  assert.equal(Object.hasOwn(__testContext.chat[0].extra, 'display_text'), false);
   assert.equal(saves, 1);
 
   __testContext.eventSource.emit('MESSAGE_RECEIVED', 0);

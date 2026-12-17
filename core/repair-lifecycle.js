@@ -1,8 +1,11 @@
 import { getFreshContext, noteGenerationStarted, noteGenerationEnded, noteNavigation, noteFinalMessage,
-  snapshotMessage, sameMessageState, chatIdentity, currentGenerationEpoch, repairTarget, isStreamingContext } from './host-context.js';
+  snapshotMessage, sameMessageState, chatIdentity, currentGenerationEpoch, memoryActive, isStreamingContext } from './host-context.js';
 import { messageModifier } from './message-modifier.js';
-import { directRepair, filterIncomingFrames, incomingTarget, waitForPreviousMemory, waitForRewrite } from './incoming-repair.js';
+import { directRepair, filterIncomingFrames, incomingTarget, waitForRewrite } from './incoming-repair.js';
+import { waitForMemory } from './memory-wait.js';
 import { recordDiagnostic } from './diagnostics.js';
+import { cancelRewriteWait, incomingSettings, reasoningOnly, rewriteJob } from './tuiqiao.js';
+import { transformContent } from './repair-service.js';
 
 let source = null;
 let bindings = [];
@@ -49,23 +52,23 @@ function onIncoming(index, type, ending = false) {
       stream.abortController?.signal?.aborted || Number(stream.messageId) !== index))) return;
   const settings = readSettings?.();
   if (!directRepair(settings)) return;
-  if (typeof source.makeFirst !== 'function' && globalThis.qqj_v3_public_bridge_v1 && settings.writeScope !== 'source') return;
   entry.target = { index, type, message, streaming: !!stream, stop: stream?.abortController?.signal,
     swipe: message.swipe_id, swipes: message.swipes, text: message.mes, retry: false };
-  messageModifier.recordFilteredFrame(ctx, index, entry.filtered);
   applyIncoming(entry, ctx, settings);
 }
 
 function applyIncoming(entry, ctx, settings, lease = null) {
   const { index, message } = entry.target;
   try {
-    const outcome = messageModifier.repairIncoming(ctx, index, settings, lease);
+    const selected = incomingSettings(entry, ctx, index, settings);
+    const outcome = messageModifier.repairIncoming(ctx, index, selected, lease, entry.filtered);
+    if (outcome) entry.filtered = null;
     entry.target.retry = !outcome;
     entry.target.text = message.mes;
     entry.target.swipe = message.swipe_id;
     entry.target.swipes = message.swipes;
     if (!outcome) return;
-    rememberIncoming(ctx, message);
+    if (!entry.rewrite) rememberIncoming(ctx, message);
     if (outcome.warnings.length) {
       document.dispatchEvent(new CustomEvent('responseLinter.fixWarning', {
         detail: { messageId: String(message.id ?? index), warnings: outcome.warnings },
@@ -87,7 +90,7 @@ function applyIncoming(entry, ctx, settings, lease = null) {
 function handoff(entry, index) {
   if (!entry?.target || entry.target.index !== index) return;
   if (entry.handoff) return entry.handoff;
-  if (!repairTarget().memoryActive || typeof source.makeLast !== 'function' ||
+  if (!memoryActive() || typeof source.makeLast !== 'function' ||
       !directRepair(readSettings?.()) || entry.cancel.signal.aborted) return;
   const { message, type } = entry.target;
   entry.handoff = waitForRewrite(entry, lease => {
@@ -97,7 +100,7 @@ function handoff(entry, index) {
         incomingTarget(entry, ctx, index, type) !== message || message.swipe_id !== entry.target.swipe ||
         message.swipes !== entry.target.swipes) return;
     if (entry.target.retry || message.mes !== entry.target.text) applyIncoming(entry, ctx, settings, lease);
-    rememberIncoming(ctx, message);
+    if (!entry.rewrite) rememberIncoming(ctx, message);
   }).then(reason => {
     // A writer loaded later can schedule its request after this listener.
     // Allow one final check at the end of the non-streaming receipt.
@@ -122,12 +125,33 @@ async function waitForHostIdle(ctx) {
   return true;
 }
 
+function messageIndex(payload) {
+  const value = payload && typeof payload === 'object'
+    ? payload.messageId ?? payload.message_id ?? payload.mesid ?? payload.index ?? payload.id : payload;
+  return typeof value === 'number' || typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+}
+
+// A token can precede the host's update or arrive after it. If an early
+// request would still see leaked reasoning, let it use the clean final frame.
+const reasoningKey = Symbol.for('st.qingjian.reasoning.v1');
+const reasoningProbe = Object.freeze({
+  pending(index) {
+    const settings = readSettings?.();
+    if (!directRepair(settings) || !(settings.removeLeakedReasoning ?? settings.removeReasoning)) return false;
+    const ctx = getFreshContext();
+    const message = ctx?.chat?.[index];
+    return !!message && transformContent(message.mes, reasoningOnly(settings), ctx).changed;
+  },
+});
+
 // Always active for manual previews too; automatic listening can be disabled.
 export function ensureRepairLifecycle(getSettings, onMessage) {
   if (getSettings) {
+    cancelRewriteWait();
+    if (!globalThis[reasoningKey]) globalThis[reasoningKey] = reasoningProbe;
     readSettings = getSettings;
     observe = onMessage;
-    // A new write scope or profile takes effect on the next generation.
+    // A new action or profile takes effect on the next generation.
     // Keep the host busy until the old turn ends, but stop processing it.
     generation?.cancel.abort();
     generation?.detach?.();
@@ -154,8 +178,12 @@ export function ensureRepairLifecycle(getSettings, onMessage) {
     } else source.on(types[name], handler);
     bindings.push([types[name], handler]);
   };
-  const invalidate = reason => messageModifier.invalidatePreviews(reason);
-  on('MESSAGE_SWIPED', index => {
+  const invalidate = reason => {
+    cancelRewriteWait();
+    messageModifier.invalidatePreviews(reason);
+  };
+  on('MESSAGE_SWIPED', payload => {
+    const index = messageIndex(payload);
     noteNavigation(); clearGeneration(); invalidate('swipe_changed');
     recordDiagnostic('host.swipe', { messageIndex: index });
   });
@@ -202,6 +230,9 @@ export function ensureRepairLifecycle(getSettings, onMessage) {
   }
   const receive = (index, type) => {
     onIncoming(Number(index), type);
+    if (generation && !generation.rewrite && generation.receipt?.message) {
+      generation.rewrite = rewriteJob(getFreshContext(), Number(index));
+    }
     if (!generation && !isStreamingContext(getFreshContext())) {
       // A receipt carries only an index. After a navigation it may describe
       // the old chat or swipe. Only a matching generation can lift that guard.
@@ -238,7 +269,7 @@ export function ensureRepairLifecycle(getSettings, onMessage) {
       await entry.handoff;
       if (generation === entry) settled();
     }).catch(() => {});
-    if (protectPrevious) return waitForPreviousMemory(entry);
+    if (protectPrevious) return waitForMemory(entry);
   });
   const afterReceipt = index => {
     const entry = generation;
@@ -287,7 +318,7 @@ export function ensureRepairLifecycle(getSettings, onMessage) {
     messageModifier.invalidateStalePreviews('generation_ended');
     if (!valid) return;
     noteFinalMessage();
-    observe?.(index, 'settled');
+    observe?.(index, 'settled', entry.rewrite);
   };
   const finish = stopped => {
     const entry = generation;
@@ -303,22 +334,26 @@ export function ensureRepairLifecycle(getSettings, onMessage) {
     settled();
   };
   on('GENERATION_ENDED', () => finish(false), true);
-  on('GENERATION_STOPPED', () => finish(true), true);
+  on('GENERATION_STOPPED', () => {
+    if (cancelRewriteWait()) noteNavigation();
+    return finish(true);
+  }, true);
   on('MESSAGE_RECEIVED', receive, true);
   on('MESSAGE_RECEIVED', index => handoff(generation, Number(index)));
   on('MESSAGE_RECEIVED', afterReceipt);
   for (const name of ['MESSAGE_UPDATED', 'MESSAGE_EDITED', 'CHARACTER_MESSAGE_RENDERED']) {
-    on(name, index => {
+    on(name, payload => {
+      const index = messageIndex(payload);
       if (name === 'MESSAGE_EDITED' && generation) {
         const fresh = getFreshContext();
-        if (generation.target?.index === Number(index) || Number(index) === fresh?.chat?.length - 1) {
+        if (generation.target?.index === index || index === fresh?.chat?.length - 1) {
           generation.cancel.abort();
         }
       }
       messageModifier.invalidateStalePreviews('message_changed');
       recordDiagnostic('host.message_updated', { messageIndex: index });
-      if (name === 'MESSAGE_EDITED') observe?.(Number(index), 'edited');
-      else if (!generation) observe?.(Number(index), 'rendered');
+      if (name === 'MESSAGE_EDITED') observe?.(index, 'edited');
+      else if (!generation) observe?.(index, 'rendered');
     });
   }
   return true;

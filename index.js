@@ -1,5 +1,5 @@
-// 清笺 · 回复整理 2.1.5 — based on Response Linter by shin/il1umi.
-// Modified by qiyuebuyuan1993 on 2026-12-14. See README.md and LICENSE.
+// 清笺 · 回复整理 2.1.6 — based on Response Linter by shin/il1umi.
+// Modified by qiyuebuyuan1993 on 2026-12-17. See README.md and LICENSE.
 // Only the three structure-repair features, editable reply-structure profiles,
 // calendar awareness, Quick Reply/wand/drawer entry points and manual/auto
 // repair/undo are active. Legacy generic validation rules are archived inertly
@@ -135,7 +135,6 @@ function saveSettings() {
   settings.enabled = $('#rl-enabled').prop('checked') === true;
   settings.autoFix = $('#rl-auto-fix').prop('checked') === true;
   settings.defaultAutoFixAction = $('#rl-default-auto-fix-action').val() || 'preview';
-  settings.writeScope = $('#rl-write-scope').val() || 'auto';
   settings.panelTheme = applyPanelTheme($('#rl-theme').val());
 
   const merged = mergeFeatureSettings(settings, {
@@ -605,7 +604,6 @@ function loadSettings(root) {
   $('#rl-enabled').prop('checked', settings.enabled === true);
   $('#rl-auto-fix').prop('checked', settings.autoFix === true);
   $('#rl-default-auto-fix-action').val(settings.defaultAutoFixAction);
-  $('#rl-write-scope').val(['display', 'source'].includes(settings.writeScope) ? settings.writeScope : 'auto');
   renderFeatureSettings(settings);
   try { structureProfileUI.refreshFromSettings(); } catch (error) {
     console.warn('[ST-QingJian] 档案界面刷新失败', error);
@@ -631,7 +629,9 @@ async function showStructureConfirmation(detail) {
   const messageId = String(detail.messageId ?? '');
   const warnings = Array.isArray(detail.warnings) ? detail.warnings : [];
   const preview = String(detail.newContent ?? '');
+  const release = detail.strategy === 'restore-source-display';
   const strategyNames = {
+    'restore-source-display': '恢复最新回复的原文显示',
     'remove-leaked-reasoning': '清理推理泄漏',
     'sdc-content-boundary': '补齐正文与时间',
     'details-outside-content-order': '按档案排列标签块',
@@ -640,14 +640,14 @@ async function showStructureConfirmation(detail) {
   const warningHtml = warnings.length
     ? `<div class="rl-confirmation-warnings"><strong>请留意</strong><ul>${warnings.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul></div>`
     : '';
-  const scope = detail.target?.displayOnly ? '只改变显示，记忆和模型仍读取原文。'
-    : detail.target?.memoryActive ? '将同时修改原文，千千结可能需要重新生成摘要。' : '将修改显示和原文。';
+  const scope = release ? '将移除这条回复当前的显示副本，可能包括译文。原文和其他候选不变。请先核对下方文字和生图 TAG。'
+    : '将修改聊天原文，并同步当前候选回复。';
   const dialogHtml = `
     <p><strong>${escapeHtml(strategyLabel)}</strong></p>
     <p class="rl-note">${scope} 取消可保留当前回复。</p>
     ${warningHtml}
-    <details><summary>对照原文</summary><pre>${escapeHtml(String(detail.originalContent ?? ''))}</pre></details>
-    <h4>修复后</h4>
+    <details><summary>${release ? '对照当前显示' : '对照原文'}</summary><pre>${escapeHtml(String(detail.originalContent ?? ''))}</pre></details>
+    <h4>${release ? '酒馆中保存的原文' : '修复后'}</h4>
     <p class="rl-note">这里显示标签和文字，应用后由酒馆重新排版。</p>
     <pre>${escapeHtml(preview)}</pre>
   `;
@@ -660,7 +660,7 @@ async function showStructureConfirmation(detail) {
     if (result.invalidated) { await backendController?.confirmFix(messageId, false, detail.token); return; }
     confirmed = result.confirmed;
     const applied = await backendController?.confirmFix(messageId, confirmed, detail.token);
-    if (confirmed && applied?.success) showSettingsToast('success', '修复已应用');
+    if (confirmed && applied?.success) showSettingsToast('success', release ? '已恢复原文显示' : '修复已应用');
     else if (!confirmed) showSettingsToast('info', '修复已取消');
     else showSettingsToast('error', applied?.reason || applied?.metadata?.reason || '确认修复失败');
   } catch (error) {
@@ -717,11 +717,10 @@ function setupEventHandlers() {
     if (!window.confirm('开启后，每条新回复都会直接修复原文，直到你关闭自动检查。清笺会清理泄漏的推理，并应用已选项目。确认开启？')) return;
     $('#rl-enabled, #rl-auto-fix, #rl-remove-leaked-reasoning').prop('checked', true);
     $('#rl-default-auto-fix-action').val('apply');
-    $('#rl-write-scope').val('auto');
     saveSettings();
     document.getElementById('rl-tab-home')?.click();
   });
-  $('#rl-enabled, #rl-auto-fix, #rl-default-auto-fix-action, #rl-write-scope, #rl-remove-leaked-reasoning, #rl-repair-sdc-boundary, #rl-repair-details-order').on('change', saveSettings);
+  $('#rl-enabled, #rl-auto-fix, #rl-default-auto-fix-action, #rl-remove-leaked-reasoning, #rl-repair-sdc-boundary, #rl-repair-details-order').on('change', saveSettings);
 
   $('#rl-sdc-calendar-source').on('change', function () {
     if ($(this).val() === 'custom') {
@@ -768,6 +767,13 @@ function setupEventHandlers() {
     } finally {
       UIState.busy = null;
       try { UIState.updateStatistics(); } catch {}
+    }
+  });
+
+  $('#rl-restore-display').on('click', async function () {
+    const result = await backendController.previewSourceDisplay();
+    if (!result.metadata?.requiresConfirmation) {
+      showSettingsToast('warning', result.metadata?.reason || result.reason || '无法预览原文');
     }
   });
 
@@ -876,9 +882,9 @@ async function initialize() {
     syncSettings();
     if (!loadedSettings) setTimeout(syncSettings, 5000);
 
-    window.ResponseLinter.version = '2.1.5';
+    window.ResponseLinter.version = '2.1.6';
     window.ResponseLinter.backendController = backendController;
-    console.info('[ST-QingJian] 2.1.5 初始化完成');
+    console.info('[ST-QingJian] 2.1.6 初始化完成');
   } catch (error) {
     console.error('[ST-QingJian] 扩展初始化失败:', error);
     showSettingsToast('error', '清笺加载失败');
@@ -888,6 +894,6 @@ async function initialize() {
 
 if (!window.STQingJian && !skipLegacy()) {
   window.STQingJian = {};
-  console.info('[ST-QingJian] 2.1.5 index loaded');
+  console.info('[ST-QingJian] 2.1.6 index loaded');
   jQuery(initialize);
 }

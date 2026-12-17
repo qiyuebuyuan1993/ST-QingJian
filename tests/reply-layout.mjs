@@ -13,7 +13,7 @@ test('layout detection and manual repair select the last assistant entry even wi
   const current = latestAIEntry({ chat });
   assert.equal(current.index, 1);
   assert.equal(current.message, message);
-  assert.equal(messageContent(current.message), '当前显示');
+  assert.equal(messageContent(current.message), '原文');
   assert.equal(latestAIEntry({ chat: chat.slice(2) }), null);
   assert.equal(latestAIEntry(null), null);
 });

@@ -1,9 +1,12 @@
 import { captureMessageTarget, chatIdentity, findMessage, getFreshContext, isCurrentMessageTarget,
-  isStreamingContext, repairInput, repairTarget, sameMessageState, sameTextSnapshot, snapshotMessage } from './host-context.js';
+  isStreamingContext, memoryActive, sameMessageState, sameTextSnapshot, snapshotMessage } from './host-context.js';
+import { waitForMemory } from './memory-wait.js';
 import { transformContent } from './repair-service.js';
 import { recordDiagnostic } from './diagnostics.js';
 import { withMessageWriteLease, ownsWriteLease } from './message-write-lease.js';
 import { applyText, rollbackText, saveChange } from './message-write.js';
+import { withoutDisplay } from './display-text.js';
+import { rewriteBusy, rewriteJob } from './tuiqiao.js';
 
 let previewSequence = 0;
 const failure = (reason, details) => ({ success: false, metadata: { reason, ...details } });
@@ -35,7 +38,7 @@ export class MessageModifier {
     const current = this.getSettings();
     return current.enabled === true && (!policy ||
       (current.defaultAutoFixAction === policy.defaultAutoFixAction &&
-       current.writeScope === policy.writeScope && current.autoFix === policy.autoFix));
+       current.autoFix === policy.autoFix));
   }
 
   cancelPending(reason) {
@@ -54,25 +57,29 @@ export class MessageModifier {
     if (!message || message.is_user || message.is_system) return failure('找不到指定的 AI 回复');
     const target = captureMessageTarget(ctx, index);
     if (isStreamingContext(ctx) || !isCurrentMessageTarget(target, ctx)) return failure('回复尚未完成，请等待生成结束');
-    const scope = repairTarget(options.writeScope);
-    const originalContent = repairInput(message, scope.mode);
-    if (typeof newContent !== 'string' || (scope.displayOnly && !newContent.trim())) {
+    if (rewriteJob(ctx, index)) return failure(rewriteBusy);
+    if (typeof message.mes !== 'string') return failure('未读取到当前回复的原文。');
+    const release = strategy === 'restore-source-display';
+    const originalContent = release ? message.extra?.display_text : message.mes;
+    if (release && (!preview || newContent !== message.mes ||
+        typeof message.extra?.display_text !== 'string')) return failure('当前回复没有需要移除的显示副本。');
+    if (typeof newContent !== 'string' || !newContent.trim()) {
       return failure('清理后没有可显示的正文，已保留原回复。');
     }
     if ((expectedContent !== null && expectedContent !== originalContent) ||
         (options.expectedState && !sameMessageState(message, options.expectedState))) {
       return failure('消息已发生变化，请重新检查后修复');
     }
-    if (originalContent === newContent) return { success: true, messageId, originalContent, newContent };
+    if (!release && originalContent === newContent) return { success: true, messageId, originalContent, newContent };
 
-    // Pin all three text fields and the write scope once, before any wait.
+    // Pin the text fields, before any wait.
     const before = snapshotMessage(message);
-    const after = { ...before, hasExtra: true, hasDisplay: true, display: newContent };
-    if (!scope.displayOnly) {
+    const after = withoutDisplay(before, { otherSource: newContent });
+    if (!release) {
       after.mes = newContent;
       if (before.hasSwipe) after.swipe = newContent;
     }
-    const request = { messageId, target, scope, before, after, revision: this.revision,
+    const request = { messageId, target, scope: { mode: release ? 'restore' : 'source' }, before, after, revision: this.revision,
       policy: options.policy, originalContent, newContent, strategy, warnings: options.warnings || [] };
     if (!this.allowed(request)) return failure('设置已变化，本次修复已取消');
     if (!preview) return this.apply(request, options.lease);
@@ -121,15 +128,22 @@ export class MessageModifier {
     this.pendingModifications.delete(messageId);
     if (!confirmed) return { ...failure('用户取消修改'), messageId };
     if (!current) return failure('消息或启用状态已变化，请重新修复');
+    const { boundary, index, message } = request.target;
+    if (rewriteJob(getFreshContext(), index)) return failure(rewriteBusy);
+    // A scan can begin while the preview is open. Keep its exact snapshot
+    // pinned and let commit recheck it after the bounded, lock-free wait.
+    if (request.before.mes !== request.after.mes && message === boundary.tail && memoryActive()) {
+      await waitForMemory({ ...boundary, state: request.before, cancel: new AbortController() });
+    }
     recordDiagnostic('preview.confirmed', { swipeId: request.target.swipe });
     return this.apply(request);
   }
 
   async apply(request, lease) {
-    const { messageId, originalContent, newContent, strategy, target, scope, before, after, warnings } = request;
+    const { messageId, originalContent, newContent, strategy, target, before, after, warnings } = request;
     const result = await this.commit(request, lease);
     if (result.success) this.record(target, originalContent, newContent, strategy, before, after);
-    return { ...result, messageId, originalContent, newContent, warnings, displayOnly: scope.displayOnly };
+    return { ...result, messageId, originalContent, newContent, warnings };
   }
 
   async commit(request, lease) {
@@ -158,7 +172,7 @@ export class MessageModifier {
     const offset = Math.max(0, chain.length - steps);
     const after = chain[offset].before;
     const result = await this.commit({ target: captureMessageTarget(ctx, index), messageId,
-      before: latest.after, after, revision: this.revision, scope: repairTarget('source') });
+      before: latest.after, after, revision: this.revision });
     if (result.success) {
       chain.splice(offset);
       this.invalidateStalePreviews('undo');
@@ -168,21 +182,27 @@ export class MessageModifier {
 
   // Only offer undo if TT committed the exact filtered final frame. A later
   // vocabulary rewrite invalidates this snapshot and must never be undone here.
-  recordFilteredFrame(ctx, index, frame) {
-    const message = ctx.chat[index];
-    if (!frame || frame.message !== message || frame.body !== message.mes ||
-        (message.extra?.display_text != null && message.extra.display_text !== message.mes)) return;
-    const after = snapshotMessage(message);
-    if (after.hasSwipe && after.swipe !== after.mes) return;
+  recordFilteredFrame(target, frame) {
+    const { message, index } = target;
+    if (!frame || frame.message !== message || frame.body !== message.mes) return;
+    const received = snapshotMessage(message);
+    if (received.hasSwipe && received.swipe !== received.mes) return;
+    // TT or a decorator may have mirrored an already filtered last frame.
+    // The source is clean here, so the normal transform below would be a no-op.
+    const after = withoutDisplay(received, { otherSource: frame.text, incoming: true });
+    if (!sameTextSnapshot(after, received)) {
+      try { applyText(message, after); }
+      catch (error) { rollbackText(message, received, after); throw error; }
+    }
     const before = { ...after, mes: frame.text };
     if (after.hasSwipe) before.swipe = frame.text;
-    if (after.hasDisplay && after.display === after.mes) before.display = frame.text;
-    this.record(captureMessageTarget(ctx, index), frame.text, after.mes, frame.strategies.join(','), before, after);
+    this.record(target, frame.text, after.mes, frame.strategies.join(','), before, after);
     recordDiagnostic('write.incoming', { messageIndex: index, success: true, streaming: true });
+    return !!received.display && received.display !== received.mes && !after.hasDisplay;
   }
 
   // TT owns the render and save. Never let a late queued callback mutate this turn.
-  repairIncoming(ctx, index, settings, heldLease = null) {
+  repairIncoming(ctx, index, settings, heldLease = null, frame = null) {
     const message = ctx.chat[index];
     const target = captureMessageTarget(ctx, index);
     if (!this.isEnabled || this.activeWrites.has(message)) return false;
@@ -190,20 +210,16 @@ export class MessageModifier {
     let outcome = null;
     const apply = lease => {
       if (!accepting || !ownsWriteLease(lease, ctx.chat)) return;
+      const repaint = frame && isCurrentMessageTarget(target) && this.recordFilteredFrame(target, frame);
       const before = snapshotMessage(message);
       const result = transformContent(before.mes, settings, ctx);
       if (!result.changed) {
-        if (!before.hasDisplay || before.display === before.mes) outcome = { changed: false, warnings: result.warnings };
+        outcome = { changed: !!repaint, warnings: result.warnings };
         return;
       }
-      const after = { ...before, mes: result.content };
+      const after = withoutDisplay(before, { otherSource: result.content, incoming: true });
+      after.mes = result.content;
       if (before.hasSwipe) after.swipe = after.mes;
-      // Leave translations independent, and never create a display override
-      // that would hide a subsequent continuation.
-      if (typeof before.display === 'string') {
-        after.display = before.display === before.mes ? after.mes
-          : transformContent(before.display, settings, ctx).content;
-      }
       const fresh = getFreshContext();
       if (!isCurrentMessageTarget(target, fresh) || target.boundary.tail !== message ||
           !sameMessageState(message, before)) return;

@@ -1,6 +1,6 @@
 // 清笺 · 回复整理
 // Legacy rule lists, guides and statistics are intentionally absent.
-import { getFreshContext, repairTarget, isStreamingContext } from '../../core/host-context.js';
+import { getFreshContext, isStreamingContext } from '../../core/host-context.js';
 import { hasEnabledFeature } from '../../core/repair-service.js';
 
 function getCurrentExtensionSettings() {
@@ -68,7 +68,6 @@ export class UIStateManager {
       this.isExtensionEnabled = enabled;
       const latestMessageId = this.getLatestAIMessageId();
       const preview = settings.defaultAutoFixAction === 'preview';
-      const target = repairTarget(settings.writeScope);
       const streaming = isStreamingContext(getFreshContext());
       const canUndo = latestMessageId !== null && window.backendController?.canUndoFix(latestMessageId);
       const available = hasEnabledFeature(settings);
@@ -81,21 +80,18 @@ export class UIStateManager {
           : '启用后按已选项目手动预览，不会自动检查。')
         : settings.autoFix ? (preview ? '新回复有问题时会弹出预览。' : '新回复会自动修复，不再弹出预览。')
         : preview ? '仅检查当前聊天的最新一条 AI 回复。' : '立即修改最新一条 AI 回复，跳过预览。';
-      const first = !start && settings.autoFix && !preview && target.mode !== 'display';
-      const scopeHelp = first && target.displayOnly ? '新回复自动改原文。手动修复只改显示。'
-        : target.displayOnly ? '只改显示，记忆和模型仍读取原文。'
-        : preview || start ? '确认应用后会修改聊天原文。'
-        : target.memoryActive ? '会改聊天原文，千千结可能重做摘要。'
-        : '会改聊天原文，影响后续模型读取。';
+      const first = !start && settings.autoFix && !preview;
+      const scopeHelp = preview || start ? '确认后会修改聊天原文，并同步当前候选回复。'
+        : '会直接修改聊天原文，并同步当前候选回复。';
       const shortcut = !first || !settings.removeLeakedReasoning;
       $('#rl-quick-setup').prop('hidden', !shortcut);
       $('#rl-begin-preview').prop('hidden', !start).prop('disabled', !!this.busy || streaming || !window.backendController);
       $('#rl-begin-preview').text(latestMessageId === null ? '启用手动预览' : '启用并预览最新回复');
       $('#rl-manual-fix').prop('hidden', start).prop('disabled', start || !!blocker || !!this.busy);
       $('#rl-undo-fix').prop('disabled', !canUndo || streaming || !!this.busy);
-      $('#rl-manual-fix').text(this.busy === 'apply' ? '检查中…' : preview ? '预览最新回复' : target.displayOnly ? '直接修复显示' : '直接修复原文');
+      $('#rl-manual-fix').text(this.busy === 'apply' ? '检查中…' : preview ? '预览最新回复' : '直接修复原文');
       $('#rl-main-panel-status').text(!enabled ? '未启用' : !available ? '待选择' : settings.autoFix ? '自动检查' : '手动检查');
-      $('#rl-scope-help').text(scopeHelp).toggleClass('rl-writes-source', !target.displayOnly || first);
+      $('#rl-scope-help').text(scopeHelp);
       $('#rl-undo-help').prop('hidden', !canUndo);
       $('#rl-action-help').text(blocker || help);
     } catch (error) {

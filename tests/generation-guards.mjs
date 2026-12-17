@@ -163,7 +163,7 @@ test('a timed-out handoff must not enqueue a fallback write after the deadline',
   assert.equal(ctx.chat[0].extra.display_text, undefined);
 });
 
-test('a display-only receipt cannot repaint a replacement swipe at the end of generation', async () => {
+test('a preview after migration from display-only cannot repaint a replacement swipe at the end of generation', async () => {
   controller.updateSettings({ ...settings, writeScope: 'display' });
   events.emit('GENERATION_STARTED', 'normal');
   ctx.chat.push(reply());

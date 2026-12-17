@@ -274,7 +274,7 @@ test('successful save preserves memory extra, swipe_info and chatMetadata append
 
   assert.equal(result.success, true, 'successful save must report success');
   assert.equal(message.mes, 'LR NEW CONTENT', 'raw text was written');
-  assert.equal(message.extra.display_text, 'LR NEW CONTENT', 'display text was written');
+  assert.equal(Object.hasOwn(message.extra, 'display_text'), false, 'the host renders the edited source directly');
   assert.equal(message.swipes[0], 'LR NEW CONTENT', 'active swipe was written');
 
   assert.deepEqual({ ...message.extra, display_text: extraBefore.display_text }, { ...extraBefore, added_during_save: message.extra.added_during_save },
@@ -283,6 +283,7 @@ test('successful save preserves memory extra, swipe_info and chatMetadata append
   assert.equal(message.extra.qianqianjie_floor.floorId, 'floor-message', 'pre-existing extra metadata preserved');
 
   const expectedSwipeInfo = structuredClone(swipeInfoBefore);
+  delete expectedSwipeInfo[0].extra.display_text;
   expectedSwipeInfo[0].extra.added_during_save = { receipt: 'active' };
   expectedSwipeInfo[1].extra.added_during_save = { receipt: 'inactive' };
   assert.deepEqual(message.swipe_info, expectedSwipeInfo, 'swipe_info and its mid-save appends preserved');
@@ -466,7 +467,7 @@ test('undo save rejection restores modified text but keeps metadata appended dur
 
   assert.equal(result.success, false, 'rejected undo save must fail');
   assert.equal(message.mes, 'MODIFIED CONTENT', 'modified text is rolled back after the failed undo');
-  assert.equal(message.extra.display_text, 'MODIFIED CONTENT', 'modified display is rolled back after the failed undo');
+  assert.equal(Object.hasOwn(message.extra, 'display_text'), false, 'failed undo cannot restore the old override');
   assert.equal(message.swipes[0], 'MODIFIED CONTENT', 'modified active swipe is rolled back after the failed undo');
   assert.deepEqual(message.extra.added_during_undo_save, { preserved: true }, 'undo must not remove metadata appended during save');
   assert.deepEqual(host.chatMetadata.qianqianjie, { schemaVersion: 3, appended: true }, 'undo must not remove chat metadata appended during save');

@@ -106,35 +106,37 @@ function memory(status, busy = '') {
   globalThis.qqj_v3_public_bridge_v1 = { getStatus: () => ({ status }), getStudioRewriteBlocker: () => busy };
 }
 
-test('Knots protection changes display only, including during bridge startup and after preview', async () => {
-  memory('not-ready');
-  const msg = ctx.chat[1];
-  msg.extra = { qianqianjie_floor: { id: 'retain' } };
-  Object.freeze(msg.swipes);
-  Object.defineProperty(msg, 'mes', { writable: false });
-  await modifier.modifyMessage('reply-A', cleaned, 'manual', true);
-  memory('disabled');
-  assert.equal((await modifier.confirmModification('reply-A', true)).success, true);
-  assert.equal(msg.extra.display_text, cleaned);
-  assert.equal(msg.swipes[0], original);
-  assert.equal(msg.mes, original);
-  assert.equal((await modifier.undoModification('reply-A')).success, true);
-  assert.deepEqual(msg.extra, { qianqianjie_floor: { id: 'retain' } });
-});
-
-test('Knots loading between preview and confirmation cannot turn into an unprotected source edit', async () => {
-  await modifier.modifyMessage('reply-A', cleaned, 'manual', true);
-  memory('ready');
-  const result = await modifier.confirmModification('reply-A', true);
-  assert.equal(result.success, false);
-  assert.deepEqual(log, []);
-  assert.equal(ctx.chat[1].mes, original);
-});
+for (const state of ['not-ready', 'busy', 'error']) {
+  test('Knots ' + state + ' prevents edits on confirmation without falling back to display', async () => {
+    const msg = ctx.chat[1];
+    msg.extra = { qianqianjie_floor: { id: 'retain' } };
+    const initial = structuredClone(msg);
+    await modifier.modifyMessage('reply-A', cleaned, 'manual', true);
+    memory(state === 'not-ready' ? state : 'ready', state === 'busy' ? 'working' : '');
+    if (state === 'error') globalThis.qqj_v3_public_bridge_v1.getStudioRewriteBlocker = () => { throw Error('not available'); };
+    const result = await modifier.confirmModification('reply-A', true);
+    assert.equal(result.success, false);
+    assert.match(result.metadata.reason, /千千结.*原文未改/);
+    assert.deepEqual(log, []);
+    assert.deepEqual(msg, initial);
+    memory('ready');
+    assert.ok((await modifier.modifyMessage('reply-A', cleaned)).success);
+    assert.equal(msg.mes, cleaned);
+    assert.equal(msg.swipes[0], cleaned);
+    assert.deepEqual(msg.extra, initial.extra);
+    memory('ready', 'working');
+    assert.equal((await modifier.undoModification('reply-A')).success, false);
+    assert.equal(msg.mes, cleaned);
+    memory('disabled');
+    assert.ok((await modifier.undoModification('reply-A')).success);
+    assert.deepEqual(msg, initial);
+  });
+}
 
 test('explicit source repair respects a busy Knots target, then reads raw text once idle', async () => {
   ctx.chat[1].extra = { display_text: cleaned };
   memory('ready', 'working');
-  const apply = () => modifier.modifyMessage('reply-A', cleaned, 'manual', false, original, { writeScope: 'source' });
+  const apply = () => modifier.modifyMessage('reply-A', cleaned, 'manual', false, original);
   assert.equal((await apply()).success, false);
   assert.deepEqual(log, []);
   memory('ready');
@@ -143,18 +145,19 @@ test('explicit source repair respects a busy Knots target, then reads raw text o
   assert.equal(ctx.chat[1].swipes[0], cleaned);
 });
 
-test('display-only repairs retain non-swipe text and undo it without reading any memory', async () => {
+test('legacy options cannot create a display copy, even without swipes', async () => {
   const msg = ctx.chat[1];
   delete msg.swipes;
   delete msg.swipe_id;
   assert.equal((await modifier.modifyMessage('reply-A', cleaned, 'manual', false, original, { writeScope: 'display' })).success, true);
-  assert.equal(msg.mes, original);
-  assert.equal(msg.extra.display_text, cleaned);
+  assert.equal(msg.mes, cleaned);
+  assert.equal(msg.extra?.display_text, undefined);
   assert.equal((await modifier.undoModification('reply-A')).success, true);
+  assert.equal(msg.mes, original);
   assert.ok(!msg.extra);
 });
 
-test('display-only repair refuses empty content because TT would fall back to the unfiltered source', async () => {
+test('a repair refuses to erase a whole reply', async () => {
   memory('ready');
   assert.equal((await modifier.modifyMessage('reply-A', '')).success, false);
   assert.deepEqual(log, []);
@@ -169,10 +172,11 @@ test('a concurrent edit makes the undo control unavailable as well as preventing
   assert.equal(ctx.chat[1].mes, 'a later edit');
 });
 
-test('a display-only save failure keeps a concurrent Knots floor anchor, raw text and both swipes', async () => {
+test('a source save failure keeps a concurrent Knots floor anchor, raw text and both swipes', async () => {
   memory('ready');
   const msg = ctx.chat[1];
   msg.swipes.push('alternate');
+  msg.extra = {};
   ctx.saveChat = async () => {
     msg.extra.qianqianjie_floor = { id: 'new anchor' };
     throw new Error('offline');

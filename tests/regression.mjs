@@ -78,7 +78,7 @@ test('manual structure repair works with auto repair off, including message inde
   assert.equal(result.success, true);
   const message = __testContext.chat[0];
   assert.equal(message.mes, '<content>正文</content>');
-  assert.equal(message.extra.display_text, message.mes);
+  assert.equal(Object.hasOwn(message.extra, 'display_text'), false);
   assert.equal(message.swipes[0], message.mes);
   assert.equal(saves, 1);
   assert.equal(controller.canUndoFix('0'), true);
@@ -319,10 +319,12 @@ test('body-boundary repair, undo and save rollback preserve memory-extra, swipe_
   const repaired = await controller.triggerManualFix('0');
   assert.equal(repaired.success, true);
   assert.ok(message.mes.indexOf('【/正文】') < message.mes.indexOf('【水印】'));
-  assert.equal(message.extra.display_text, message.mes);
+  assert.equal(Object.hasOwn(message.extra, 'display_text'), false);
   assert.equal(message.swipes[0], message.mes);
   assert.equal(message.swipes[1], '<正文>另一个候选</正文>', 'inactive swipe unchanged');
-  assert.deepEqual(message.swipe_info, swipeInfoSnapshot);
+  const expectedInfo = structuredClone(swipeInfoSnapshot);
+  delete expectedInfo[0].extra.display_text;
+  assert.deepEqual(message.swipe_info, expectedInfo);
   assert.deepEqual(__testContext.chatMetadata, metadataSnapshot);
   assert.deepEqual({ ...message.extra, display_text: extraSnapshot.display_text }, extraSnapshot);
   assert.equal(__testContext.eventSource.editsOrReceipts, 0);

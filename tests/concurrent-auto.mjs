@@ -215,7 +215,7 @@ test('a restored manual repair does not cause an automatic retry after a rejecte
   assert.equal(ctx.chat[0].mes, source);
 });
 
-test('a late automatic repair under Knots preserves the source and warns the user once', async t => {
+test('a late automatic repair under idle Knots writes the current source and candidate once', async t => {
   const notices = [];
   const onNotice = event => notices.push(...event.detail.warnings);
   document.addEventListener('responseLinter.fixWarning', onNotice);
@@ -227,16 +227,16 @@ test('a late automatic repair under Knots preserves the source and warns the use
   ctx.eventSource.emit('MESSAGE_RECEIVED', 0);
   await until(() => ctx.saves === 1 && events.length === 1);
   await new Promise(resolve => setTimeout(resolve, 235));
-  assert.equal(ctx.chat[0].mes, source);
-  assert.deepEqual(ctx.chat[0].swipes, [source, 'inactive']);
-  assert.equal(ctx.chat[0].extra.display_text, '<content>original</content>');
+  assert.equal(ctx.chat[0].mes, clean);
+  assert.deepEqual(ctx.chat[0].swipes, [clean, 'inactive']);
+  assert.equal(ctx.chat[0].extra.display_text, undefined);
   assert.deepEqual(ctx.chat[0].extra.qianqianjie_floor, { id: 'floor' });
   assert.deepEqual(events, [0]);
-  assert.equal(notices.filter(text => text.includes('模型仍能读到原文')).length, 1);
+  assert.deepEqual(notices, []);
   assert.equal(ctx.saves, 1);
 });
 
-test('manual preview describes the actual display-only target and preserves the source on confirmation', async t => {
+test('manual preview describes the source target and edits only on confirmation with idle Knots', async t => {
   globalThis.qqj_v3_public_bridge_v1 = { getStatus: () => ({ status: 'ready' }) };
   t.after(() => { delete globalThis.qqj_v3_public_bridge_v1; });
   controller.updateSettings({ enabled: true, autoFix: false, removeLeakedReasoning: true, defaultAutoFixAction: 'preview' });
@@ -244,12 +244,13 @@ test('manual preview describes the actual display-only target and preserves the 
   document.addEventListener('responseLinter.confirmationRequired', event => { detail = event.detail; }, { once: true });
   const pending = await controller.triggerManualFix('0');
   assert.equal(pending.metadata.requiresConfirmation, true);
-  assert.equal(detail.target.displayOnly, true);
+  assert.equal(detail.target.mode, 'source');
   assert.equal(detail.originalContent, source);
   assert.equal(ctx.saves, 0);
   assert.equal((await controller.confirmFix('0', true, detail.token)).success, true);
-  assert.equal(ctx.chat[0].mes, source);
-  assert.equal(ctx.chat[0].extra.display_text, detail.newContent);
+  assert.equal(ctx.chat[0].mes, detail.newContent);
+  assert.equal(ctx.chat[0].swipes[0], detail.newContent);
+  assert.equal(ctx.chat[0].extra.display_text, undefined);
   assert.equal(ctx.saves, 1);
 });
 
@@ -303,7 +304,8 @@ test('streaming ENDED without await is early enough for both consumers and repai
   ctx.streamingProcessor = { isFinished: true, messageId: 1, type: 'normal' };
   emit('GENERATION_ENDED', 2);
   emit('MESSAGE_RECEIVED', 1, 'normal');
-  assert.equal(reply.extra.display_text, clean);
+  assert.equal(Object.hasOwn(reply.extra, 'display_text'), false);
+  assert.equal(reply.extra.display_text ?? reply.mes, clean);
   assert.deepEqual(reads, [[clean, clean], [clean, clean]]);
   assert.deepEqual(updates, [[1, clean]]);
   assert.equal(messageModifier.getModificationHistory('1').length, 1);
@@ -346,14 +348,41 @@ for (const [label, options] of Object.entries({
   });
 }
 
-for (const variant of ['busy','partial','stopped','wrong chat','old event','aborted','wrong stream','system','tool']) {
+for (const busy of [false, true]) {
+  test('a missed receipt retries once after the shared writer, Knots busy: ' + busy, async t => {
+    const { emit } = expectIncoming(t);
+    const notices = [];
+    const onNotice = event => notices.push(...event.detail.warnings);
+    document.addEventListener('responseLinter.fixWarning', onNotice);
+    t.after(() => document.removeEventListener('responseLinter.fixWarning', onNotice));
+    globalThis.qqj_v3_public_bridge_v1.getStudioRewriteBlocker = () => busy ? 'busy' : '';
+    emit('GENERATION_STARTED', 'normal');
+    const reply = { mes: source, swipe_id: 0, swipes: [source, 'other'] };
+    ctx.chat.push(reply);
+    const gate = deferred();
+    const external = getMessageWriteCoordinator().run(ctx.chat, 'veridis-save', () => gate.promise);
+    emit('MESSAGE_RECEIVED', 1, 'normal');
+    emit('GENERATION_ENDED', 2);
+    assert.equal(reply.mes, source);
+    gate.resolve();
+    await external;
+    await until(() => busy ? notices.length : ctx.saves === 1);
+    assert.equal(reply.mes, busy ? source : clean);
+    assert.deepEqual(reply.swipes, [reply.mes, 'other']);
+    assert.equal(reply.extra?.display_text, undefined);
+    assert.equal(ctx.saves, busy ? 0 : 1);
+    assert.equal(notices.length, busy ? 1 : 0);
+    if (busy) assert.match(notices[0], /千千结.*原文未改/);
+    assert.equal(ctx.chat[0].mes, source);
+  });
+}
+
+for (const variant of ['partial','stopped','wrong chat','old event','aborted','wrong stream','system','tool']) {
   test('a missed pre-index window never queues a delayed incoming write: ' + variant, async t => {
     const { emit } = expectIncoming(t);
     emit('GENERATION_STARTED', 'normal');
     const reply = { mes: source, is_system: variant === 'system' };
     ctx.chat.push(reply);
-    const gate = deferred();
-    const external = variant === 'busy' && getMessageWriteCoordinator().run(ctx.chat, 'veridis-save', () => gate.promise);
     if (variant === 'wrong chat') ctx.chatId = 'different';
     if (['partial','stopped','wrong stream','aborted'].includes(variant)) {
       ctx.streamingProcessor = { messageId: variant === 'wrong stream' ? 0 : 1, isFinished: variant !== 'partial',
@@ -361,7 +390,6 @@ for (const variant of ['busy','partial','stopped','wrong chat','old event','abor
     }
     emit('MESSAGE_RECEIVED', variant === 'old event' ? 0 : 1, variant === 'tool' ? 'tool' : 'normal');
     emit('GENERATION_ENDED', 2);
-    gate.resolve(); await external;
     await new Promise(resolve => setTimeout(resolve, 5));
     assert.equal(reply.mes, source);
     assert.equal(ctx.chat[0].mes, source);

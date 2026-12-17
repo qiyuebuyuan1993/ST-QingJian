@@ -3,6 +3,7 @@ import { captureMessageTarget, getFreshContext, isAutoRepairReady, isCurrentMess
 import { ensureRepairLifecycle, alreadyHandledIncoming } from './repair-lifecycle.js';
 import { fixCoordinator } from './fix-coordinator.js';
 import { messageModifier } from './message-modifier.js';
+import { awaitingAttachment, cancelRewriteWait, deferForRewrite } from './tuiqiao.js';
 
 // Only the tail can be auto-repaired. Keep one observation, scoped to the
 // actual candidate, rather than retaining text for every floor of every chat.
@@ -36,7 +37,7 @@ class MessageHandler {
     this.reset();
     this.readSettings = readSettings;
     const bind = () => {
-      const ready = ensureRepairLifecycle(readSettings, (index, kind) => this.observe(index, kind));
+      const ready = ensureRepairLifecycle(readSettings, (index, kind, rewrite) => this.observe(index, kind, rewrite));
       this.isListening = enabled && ready;
       if (!ready && enabled) {
         this.retry = setTimeout(bind, 500);
@@ -51,24 +52,30 @@ class MessageHandler {
     this.processedCount = 0;
   }
 
-  observe(index, kind) {
+  observe(index, kind, rewrite) {
     if (!this.isListening) return;
     const ctx = getFreshContext();
     if (index !== ctx?.chat?.length - 1) return;
     const message = ctx.chat[index];
     if (!message || message.is_user || message.is_system) return;
     if (kind === 'edited') {
+      if (awaitingAttachment(ctx, index)) return;
       // A user edit supersedes any plan waiting behind the vocabulary writer.
       this.deferred = this.duringWrite = null;
-      this.last = { target: captureMessageTarget(ctx, index), state: snapshotMessage(message) };
+      this.last = { target: captureMessageTarget(ctx, index), state: snapshotMessage(message), stopped: cancelRewriteWait() };
       return;
     }
     if (!isAutoRepairReady(ctx, message) || alreadyHandledIncoming(ctx, message)) return;
+    if (this.last?.stopped && isCurrentMessageTarget(this.last.target, ctx)) return;
     const target = captureMessageTarget(ctx, index);
     if (messageModifier.activeWrites.has(message)) {
       this.duringWrite = target;
       return;
     }
+    if (deferForRewrite(ctx, index, rewrite, proceed => {
+      if (proceed) this.observe(index, 'ready');
+      else this.last = { target: captureMessageTarget(getFreshContext(), index), stopped: true };
+    })) return;
     if (kind === 'rendered') {
       // Coalesce a synchronous repaint burst and let swipe navigation settle.
       if (this.deferred && isCurrentMessageTarget(this.deferred, ctx)) return;
