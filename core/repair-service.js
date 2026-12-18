@@ -70,7 +70,7 @@ export function streamingReasoningFilter(settings) {
  * Apply the enabled structure features to a single string. Pure text transform:
  * host context is only used to resolve the calendar on demand.
  */
-export function transformContent(content, settings, ctx = null) {
+export function transformContent(content, settings, ctx = null, { afterRewrite } = {}) {
   const normalized = normalizeRepairSettings(settings);
   const original = typeof content === 'string' ? content : String(content ?? '');
   let current = original;
@@ -107,6 +107,7 @@ export function transformContent(content, settings, ctx = null) {
       return resolved;
     };
     const structure = repairWithProfile(current, profile, {
+      afterRewrite,
       bodyBoundaryEnabled: normalized.repairSdcBoundary,
       trailingOrderEnabled: normalized.repairDetailsOrder,
       resolveCalendar: resolveOnce,
@@ -150,6 +151,7 @@ export function buildRepairPlan({
   settings = {},
   ctx = null,
   automatic = false,
+  afterRewrite,
 } = {}) {
   const context = ctx || getFreshContext();
   if (!context) {
@@ -191,7 +193,7 @@ export function buildRepairPlan({
   if (automatic && !isCurrentAutoTarget(autoTarget, context)) {
     return { success: false, suppressed: true, reason: '自动修复目标已成为历史消息', warnings: [] };
   }
-  const feature = transformContent(content, settings, context);
+  const feature = transformContent(content, settings, context, { afterRewrite });
   const warnings = [...feature.warnings];
   const reviewDisplay = !!expectedState.display && !sameDisplay(expectedState.display, expectedState.mes);
   if (reviewDisplay) warnings.push(feature.content === content

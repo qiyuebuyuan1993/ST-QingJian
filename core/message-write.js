@@ -78,10 +78,11 @@ function blockedByMemory({ boundary, index, message }) {
 
 // Manual, confirmed, fallback and undo writes share one checked transition.
 // New replies use applyText synchronously and leave rendering/saving to TT.
-export async function saveChange({ target, messageId, before, after }, lease, activeWrites, allowed) {
+export async function saveChange({ target, messageId, before, after, bodyRepair }, lease, activeWrites, allowed) {
   const { index, message, boundary, swipe } = target;
   const { chat, chatId } = boundary;
   const detail = { messageId, chat, chatId, message };
+  if (bodyRepair) detail.bodyRepair = true;
   const sourceChanged = before.mes !== after.mes || before.swipe !== after.swipe;
   const current = () => {
     const ctx = getFreshContext();
@@ -97,8 +98,13 @@ export async function saveChange({ target, messageId, before, after }, lease, ac
     if (!saveStarted && !allowed()) {
       throw Object.assign(new Error('设置已变化，本次修复已取消'), { conflict: true });
     }
-    if (!saveStarted && rewriteJob(getFreshContext(), index)) {
-      throw Object.assign(new Error(rewriteBusy), { conflict: true });
+    if (!saveStarted) {
+      const job = rewriteJob(getFreshContext(), index);
+      // Only the live rewrite that requested these insertions can yield to
+      // this write. Manual edits, previews and undo keep the usual guard.
+      if (bodyRepair ? !bodyRepair(job) : !!job) {
+        throw Object.assign(new Error(rewriteBusy), { conflict: true });
+      }
     }
   };
 
@@ -119,7 +125,10 @@ export async function saveChange({ target, messageId, before, after }, lease, ac
     const save = ctx.saveChat || ctx.saveChatConditional;
     if (typeof save !== 'function') throw new Error('聊天保存接口不可用');
     saveStarted = true;
-    if (await save.call(ctx) === false) throw new Error('宿主未保存聊天');
+    const receipt = await save.call(ctx);
+    if (receipt === false || (bodyRepair && (receipt?.ok === false || receipt?.success === false))) {
+      throw new Error('宿主未保存聊天');
+    }
     check(after);
     success = true;
     return { success: true };

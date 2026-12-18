@@ -112,11 +112,25 @@ function checkSiblingOrder(rules) {
   }
 }
 
-function scanExample(value) {
+export function scanExample(value) {
   const protectedRanges = findProtectedRanges(value);
   const comments = findHtmlCommentRanges(value, protectedRanges);
   const tokens = scanTags(value, mergeRanges([...protectedRanges, ...comments]));
   return { tokens, comments, protectedRanges };
+}
+
+// After a confirmed multi-body repair only the suffix of complete, adjacent
+// top-level bodies belongs to the ordinary post-body sorting pass.
+export function completedBodyTail(source, name) {
+  const { tokens } = scanExample(source);
+  const tree = readTagTree(tokens, source.length);
+  if (tree.unpaired) return null;
+  const bodies = tree.nodes.filter(node => node.open.name === name);
+  if (bodies.length < 2 || bodies.some(node => node.parent)) return null;
+  for (let i = 1; i < bodies.length; i++) {
+    if (source.slice(bodies[i - 1].close.end, bodies[i].open.start).trim()) return null;
+  }
+  return bodies.at(-1).close.end;
 }
 
 // The preview needs the original offsets, including whitespace and attributes.
@@ -488,7 +502,7 @@ export function formatTagLayoutForEditor(value, timeMode, samples) {
   return example.length <= MAX_EXAMPLE_LENGTH ? example : value;
 }
 
-function matchRule(rules, token) {
+export function matchRule(rules, token) {
   return rules.find(rule => rule.name === token.name && rule.id && rule.id === token.id) ??
     rules.find(rule => rule.name === token.name && !rule.id);
 }

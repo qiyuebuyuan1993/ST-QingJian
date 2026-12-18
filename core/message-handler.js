@@ -4,6 +4,7 @@ import { ensureRepairLifecycle, alreadyHandledIncoming } from './repair-lifecycl
 import { fixCoordinator } from './fix-coordinator.js';
 import { messageModifier } from './message-modifier.js';
 import { awaitingAttachment, cancelRewriteWait, deferForRewrite } from './tuiqiao.js';
+import { cancelBodyRepair } from './body-repair.js';
 
 // Only the tail can be auto-repaired. Keep one observation, scoped to the
 // actual candidate, rather than retaining text for every floor of every chat.
@@ -21,7 +22,9 @@ class MessageHandler {
       const index = ctx?.chat?.length - 1;
       if (ctx?.chat !== detail.chat || ctx.chat[index] !== detail.message) return;
       const state = detail.committedState || detail.restoredState;
-      if (state && sameMessageState(detail.message, state)) {
+      // A boundary-only write is not the final sort. The peer may finish
+      // without changing prose, so keep the deferred check eligible.
+      if (state && !(detail.bodyRepair && detail.success) && sameMessageState(detail.message, state)) {
         this.last = { target: captureMessageTarget(ctx, index), state };
       }
       if (this.duringWrite?.message === detail.message) {
@@ -60,6 +63,7 @@ class MessageHandler {
     if (!message || message.is_user || message.is_system) return;
     if (kind === 'edited') {
       if (awaitingAttachment(ctx, index)) return;
+      cancelBodyRepair(ctx, index);
       // A user edit supersedes any plan waiting behind the vocabulary writer.
       this.deferred = this.duringWrite = null;
       this.last = { target: captureMessageTarget(ctx, index), state: snapshotMessage(message), stopped: cancelRewriteWait() };
@@ -72,8 +76,8 @@ class MessageHandler {
       this.duringWrite = target;
       return;
     }
-    if (deferForRewrite(ctx, index, rewrite, proceed => {
-      if (proceed) this.observe(index, 'ready');
+    if (deferForRewrite(ctx, index, rewrite, (proceed, boundarySaved) => {
+      if (proceed) this.observe(index, boundarySaved ? 'boundarySaved' : 'rewritten');
       else this.last = { target: captureMessageTarget(getFreshContext(), index), stopped: true };
     })) return;
     if (kind === 'rendered') {
@@ -91,6 +95,7 @@ class MessageHandler {
     if (this.last && isCurrentMessageTarget(this.last.target, ctx) &&
         (this.last.waiting || sameMessageState(message, this.last.state))) return;
 
+    if (kind === 'boundarySaved' || kind === 'rewritten') target.afterRewrite = { boundarySaved: kind === 'boundarySaved' };
     const job = { target, waiting: true };
     this.last = job;
     this.processedCount++;

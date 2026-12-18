@@ -103,7 +103,7 @@ export function chatIdentity(ctx) {
     const id = ctx?.getCurrentChatId?.();
     if (id != null) return id;
   } catch {}
-  try { return ctx?.chatId ?? null; } catch { return null; }
+  try { return ctx?.chatId ?? ctx?.chat_id ?? null; } catch { return null; }
 }
 
 let generationEpoch = 0;

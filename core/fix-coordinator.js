@@ -69,7 +69,7 @@ export class FixCoordinator {
               message !== boundary.tail || !isAutoRepairReady(ctx, message)) {
             return rejected('自动修复已过期，未修改历史消息');
           }
-          plan = buildRepairPlan({ ctx, settings, messageId, automatic: true });
+          plan = buildRepairPlan({ ctx, settings, messageId, automatic: true, afterRewrite: target.afterRewrite });
         }
         if (!plan.success) return { ...rejected(plan.reason), warnings: plan.warnings };
         if (plan.message !== message || typeof plan.fixedContent !== 'string') return rejected('修复目标已变化');

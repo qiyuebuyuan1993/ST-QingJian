@@ -6,6 +6,7 @@ import { waitForMemory } from './memory-wait.js';
 import { recordDiagnostic } from './diagnostics.js';
 import { cancelRewriteWait, incomingSettings, reasoningOnly, rewriteJob } from './tuiqiao.js';
 import { transformContent } from './repair-service.js';
+import { cancelBodyRepair, installBodyRepair } from './body-repair.js';
 
 let source = null;
 let bindings = [];
@@ -150,6 +151,7 @@ export function ensureRepairLifecycle(getSettings, onMessage) {
     cancelRewriteWait();
     if (!globalThis[reasoningKey]) globalThis[reasoningKey] = reasoningProbe;
     readSettings = getSettings;
+    installBodyRepair(() => source && readSettings?.());
     observe = onMessage;
     // A new action or profile takes effect on the next generation.
     // Keep the host busy until the old turn ends, but stop processing it.
@@ -335,6 +337,8 @@ export function ensureRepairLifecycle(getSettings, onMessage) {
   };
   on('GENERATION_ENDED', () => finish(false), true);
   on('GENERATION_STOPPED', () => {
+    const ctx = getFreshContext();
+    if (ctx?.chat?.length) cancelBodyRepair(ctx, ctx.chat.length - 1);
     if (cancelRewriteWait()) noteNavigation();
     return finish(true);
   }, true);

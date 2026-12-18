@@ -8,7 +8,7 @@ export const rewriteBusy = '推敲正在改写这条回复，请等保存完成�
 const uncertain = '还不能确认推敲是否保存成功，清笺已暂停本次整理。请核对最新回复后手动修复。';
 const limit = 300000; // A warning deadline only. Never assume that a slow writer is done.
 
-function currentProvider() {
+export function currentProvider() {
   try { return globalThis[stateKey]; } catch { return false; }
 }
 
@@ -35,6 +35,16 @@ export function incomingSettings(entry, ctx, index, settings) {
 }
 
 let pending;
+// A pre-rewrite boundary save is ours. A later not_written receipt may
+// resume sorting only on this precise version, never on a foreign edit.
+export function noteBoundarySave(message, job, before, after) {
+  if (pending?.message === message && pending.job.done === job.done &&
+      !pending.edited && (pending.observed === before || pending.observed === after)) {
+    pending.observed = after;
+    pending.boundarySaved = true;
+  }
+}
+
 export function cancelRewriteWait() {
   const waiting = !!pending;
   pending?.stop();
@@ -98,7 +108,7 @@ export function deferForRewrite(ctx, index, announced, resume, timeout = limit) 
     if (!isCurrentAutoTarget(target, fresh) || fresh.chat[index] !== message || message.id !== id ||
         (swipe ?? 0) !== (message.swipe_id ?? 0) || (swipes && swipes !== message.swipes) ||
         !isAutoRepairReady(fresh, message) || message.is_user || message.is_system) return;
-    if (status === 'cancelled' || (status === 'not_written' && (wait.edited || message.mes !== mes))) return resume(false);
+    if (status === 'cancelled' || (status === 'not_written' && (wait.edited || message.mes !== wait.observed))) return resume(false);
     if (!provider || provider !== currentProvider() || !['saved', 'not_written'].includes(status) ||
         rewriteJob(fresh, index)?.done === job.done) {
       resume(false);
@@ -107,7 +117,7 @@ export function deferForRewrite(ctx, index, announced, resume, timeout = limit) 
       }));
       return;
     }
-    resume(true);
+    resume(true, wait.boundarySaved);
   });
   return true;
 }

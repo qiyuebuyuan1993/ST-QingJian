@@ -27,10 +27,10 @@ import {
   tagNameOf,
   validateMarkerTemplate,
 } from './structure-profiles.js';
-import { parseTagLayout, repairLayoutBlocks } from './tag-layout.js';
+import { completedBodyTail, parseTagLayout, repairLayoutBlocks } from './tag-layout.js';
+import { findTimeMarkers } from './time-markers.js';
+import { bodyEdits } from './body-boundaries.js';
 
-const SDC_START_RE = /<!--\s*SDC-start\b([\s\S]*?)-->/gi;
-const SDC_END_RE = /<!--\s*SDC-end\b([\s\S]*?)-->/gi;
 const HTML_TAG_RE = /<\s*(\/?)\s*([^\s/>]+)(?:\s[^>]*)?>/gi;
 const SELF_CLOSING_RE = /\/\s*>$/;
 const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
@@ -50,37 +50,6 @@ function parseSdcMarkerFields(inner) {
     if (match) fields[match[1].toLowerCase()] = match[2].trim();
   }
   return fields;
-}
-
-function matchRangeAtComment(match, commentRanges) {
-  const range = commentRanges.find(item => match.index >= item.start && match.index + match[0].length <= item.end);
-  if (!range) return true;
-  return range.start === match.index && range.end === match.index + match[0].length;
-}
-
-function findTimeMarkers(text, profile, protectedRanges, commentRanges) {
-  const mode = profile.time?.mode;
-  if (mode === 'sdc') {
-    return {
-      starts: findMatchesOutsideRanges(text, SDC_START_RE, protectedRanges)
-        .filter(match => matchRangeAtComment(match, commentRanges)),
-      ends: findMatchesOutsideRanges(text, SDC_END_RE, protectedRanges)
-        .filter(match => matchRangeAtComment(match, commentRanges)),
-    };
-  }
-  if (mode === 'custom') {
-    // Custom time templates are user literals and stay case-exact, matching
-    // literal body/trailing delimiters. Only HTML tag names are case-folded.
-    const startRe = compileMarkerTemplate(profile.time.startTemplate, 'g');
-    const endRe = compileMarkerTemplate(profile.time.endTemplate, 'g');
-    return {
-      starts: startRe ? findMatchesOutsideRanges(text, startRe, protectedRanges)
-        .filter(match => matchRangeAtComment(match, commentRanges)) : [],
-      ends: endRe ? findMatchesOutsideRanges(text, endRe, protectedRanges)
-        .filter(match => matchRangeAtComment(match, commentRanges)) : [],
-    };
-  }
-  return { starts: [], ends: [] };
 }
 
 function findDelimiterMatches(text, delimiter, ranges, { open = true } = {}) {
@@ -830,7 +799,17 @@ function repairWithTagLayout(source, profile, layout, options) {
   const boundaryEnabled = !!options.bodyBoundaryEnabled;
   const enabled = !!options.trailingOrderEnabled;
   const readAnchors = text => readLayoutAnchors(text, profile);
-  if (readAnchors(source).duplicate) {
+  const anchors = readAnchors(source);
+  if (anchors.duplicate) {
+    if (options.afterRewrite?.boundarySaved) {
+      const end = completedBodyTail(source, tagNameOf(profile.body.open));
+      if (end !== null) {
+        const suffix = source.slice(end);
+        const { state, ...tail } = repairLayoutBlocks(suffix, layout, { readAnchors, enabled, crossBoundary: false });
+        const result = { ...tail, content: source.slice(0, end) + tail.content };
+        return { ...result, trailing: enabled ? result : null, boundary: null, calendarResult: null };
+      }
+    }
     return {
       ...resultBase(source),
       warnings: ['正文或时间标记出现多次，请确认哪一组属于本次回复。'],
@@ -838,6 +817,27 @@ function repairWithTagLayout(source, profile, layout, options) {
       trailing: null,
       calendarResult: null,
     };
+  }
+  // A declined handoff cannot become a less certain insertion when done
+  // arrives. Keep any proven preface out of both the sorter and the body.
+  const missingOpen = !anchors.bodyOpen && !!anchors.bodyClose;
+  const missingClose = !!anchors.bodyOpen && !anchors.bodyClose;
+  const leadingBlock = missingOpen && /^\s*<[^/!]/u.test(source);
+  if (boundaryEnabled && (leadingBlock || (options.afterRewrite && (missingOpen || missingClose)))) {
+    const edits = bodyEdits(source, profile, [tagNameOf(profile.body.open)], true);
+    if (!edits || edits.length !== 1) {
+      return { ...resultBase(source), boundary: null, trailing: null, calendarResult: null,
+        warnings: ['无法确认正文和前后内容的分界，已保留原文。请检查正文标签。'] };
+    }
+    const position = edits[0].at;
+    if (missingOpen && source.slice(0, position).trim()) {
+      const prefix = source.slice(0, position);
+      const result = repairWithTagLayout(source.slice(position), profile, layout, options);
+      for (const part of [result, result.boundary, result.trailing]) {
+        if (part) part.content = prefix + part.content;
+      }
+      return result;
+    }
   }
   const apply = crossBoundary => {
     const { state, ...trailing } = repairLayoutBlocks(source, layout, { readAnchors, enabled, crossBoundary });
