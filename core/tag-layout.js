@@ -119,6 +119,22 @@ function scanExample(value) {
   return { tokens, comments, protectedRanges };
 }
 
+// The preview needs the original offsets, including whitespace and attributes.
+export function pairedTagRanges(source, bodyOpen = '<content>') {
+  const { tokens } = scanExample(source);
+  const bodyName = String(bodyOpen).match(/^<([^\s>]+)/)?.[1]?.toLowerCase();
+  const counts = new Map();
+  const ranges = [];
+  for (const { open, close, parent } of readTagTree(tokens, source.length).nodes) {
+    if (!close || NON_BLOCKS.has(open.name)) continue;
+    // A leading watermark and the body itself are not post-body slots.
+    const position = !parent && open.name === bodyName ? 0 : (counts.get(parent) ?? 0) + 1;
+    counts.set(parent, position);
+    ranges.push({ start: open.start, end: close.end, position });
+  }
+  return ranges;
+}
+
 // A key belongs to a fold's position in the saved tree, never to a tag in
 // the message. Older profiles have no keys and keep their occurrence order.
 function bindFoldKeys(layout, keys) {

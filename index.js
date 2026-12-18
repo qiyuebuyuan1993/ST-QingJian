@@ -1,5 +1,5 @@
-// 清笺 · 回复整理 2.1.6 — based on Response Linter by shin/il1umi.
-// Modified by qiyuebuyuan1993 on 2026-12-17. See README.md and LICENSE.
+// 清笺 · 回复整理 2.1.7 — based on Response Linter by shin/il1umi.
+// Modified by qiyuebuyuan1993 on 2026-12-18. See README.md and LICENSE.
 // Only the three structure-repair features, editable reply-structure profiles,
 // calendar awareness, Quick Reply/wand/drawer entry points and manual/auto
 // repair/undo are active. Legacy generic validation rules are archived inertly
@@ -628,7 +628,6 @@ async function showStructureConfirmation(detail) {
   activeConfirmation?.popup.close(false, true);
   const messageId = String(detail.messageId ?? '');
   const warnings = Array.isArray(detail.warnings) ? detail.warnings : [];
-  const preview = String(detail.newContent ?? '');
   const release = detail.strategy === 'restore-source-display';
   const strategyNames = {
     'restore-source-display': '恢复最新回复的原文显示',
@@ -637,21 +636,14 @@ async function showStructureConfirmation(detail) {
     'details-outside-content-order': '按档案排列标签块',
   };
   const strategyLabel = String(detail.strategy || '').split(' | ').map(name => strategyNames[name] || name).join('、') || '结构修复';
-  const warningHtml = warnings.length
-    ? `<div class="rl-confirmation-warnings"><strong>请留意</strong><ul>${warnings.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul></div>`
-    : '';
-  const scope = release ? '将移除这条回复当前的显示副本，可能包括译文。原文和其他候选不变。请先核对下方文字和生图 TAG。'
-    : '将修改聊天原文，并同步当前候选回复。';
-  const dialogHtml = `
-    <p><strong>${escapeHtml(strategyLabel)}</strong></p>
-    <p class="rl-note">${scope} 取消可保留当前回复。</p>
-    ${warningHtml}
-    <details><summary>${release ? '对照当前显示' : '对照原文'}</summary><pre>${escapeHtml(String(detail.originalContent ?? ''))}</pre></details>
-    <h4>${release ? '酒馆中保存的原文' : '修复后'}</h4>
-    <p class="rl-note">这里显示标签和文字，应用后由酒馆重新排版。</p>
-    <pre>${escapeHtml(preview)}</pre>
-  `;
-  const popup = openRepairPreview(dialogHtml, () => backendController?.isPreviewCurrent(detail.token));
+  const settings = getCurrentSettingsObject();
+  const profile = settings.structureProfiles?.find?.(entry => entry?.id === settings.structureProfileId);
+  const popup = openRepairPreview({
+    before: String(detail.originalContent ?? ''),
+    after: String(detail.newContent ?? ''),
+    bodyOpen: profile?.body?.open,
+    release, strategyLabel, warnings,
+  }, () => backendController?.isPreviewCurrent(detail.token));
   const entry = { token: detail.token, popup };
   activeConfirmation = entry;
   let confirmed = false;
@@ -882,9 +874,9 @@ async function initialize() {
     syncSettings();
     if (!loadedSettings) setTimeout(syncSettings, 5000);
 
-    window.ResponseLinter.version = '2.1.6';
+    window.ResponseLinter.version = '2.1.7';
     window.ResponseLinter.backendController = backendController;
-    console.info('[ST-QingJian] 2.1.6 初始化完成');
+    console.info('[ST-QingJian] 2.1.7 初始化完成');
   } catch (error) {
     console.error('[ST-QingJian] 扩展初始化失败:', error);
     showSettingsToast('error', '清笺加载失败');
@@ -894,6 +886,6 @@ async function initialize() {
 
 if (!window.STQingJian && !skipLegacy()) {
   window.STQingJian = {};
-  console.info('[ST-QingJian] 2.1.6 index loaded');
+  console.info('[ST-QingJian] 2.1.7 index loaded');
   jQuery(initialize);
 }
