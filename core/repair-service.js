@@ -235,6 +235,7 @@ export function buildRepairPlan({
     featureChanged: true,
     calendarResult: feature.calendarResult,
     featureDetails: feature.details,
+    extractedReasoning: feature.details.reasoning?.extracted ?? [],
     profile: feature.profile,
     settings: normalized,
   };

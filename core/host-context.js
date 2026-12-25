@@ -76,13 +76,27 @@ export function messageSwipeId(message) {
 export function snapshotMessage(message) {
   const hasSwipe = Array.isArray(message?.swipes) && Number.isInteger(message.swipe_id)
     && message.swipe_id >= 0 && message.swipe_id < message.swipes.length;
-  const selected = hasSwipe ? message.swipe_info?.[message.swipe_id]?.extra : null;
-  const swipeExtra = selected === message?.extra ? null : selected;
+  const swipeInfo = hasSwipe && message.swipe_info && typeof message.swipe_info[message.swipe_id] === 'object'
+    ? message.swipe_info[message.swipe_id] : null;
+  const selected = swipeInfo?.extra ?? null;
+  const swipeExtra = selected && selected !== message?.extra ? selected : null;
+  const extra = message?.extra;
   return {
-    mes: message?.mes, hasExtra: !!message?.extra,
-    hasDisplay: Object.prototype.hasOwnProperty.call(message?.extra || {}, 'display_text'),
-    display: message?.extra?.display_text,
+    mes: message?.mes, hasExtra: !!extra,
+    hasDisplay: Object.prototype.hasOwnProperty.call(extra || {}, 'display_text'),
+    display: extra?.display_text,
     swipeDisplay: swipeExtra?.display_text,
+    hasReasoning: Object.prototype.hasOwnProperty.call(extra || {}, 'reasoning'),
+    reasoning: extra?.reasoning,
+    hasReasoningType: Object.prototype.hasOwnProperty.call(extra || {}, 'reasoning_type'),
+    reasoningType: extra?.reasoning_type,
+    hasSwipeInfo: !!swipeInfo,
+    swipeExtraSame: !!selected && selected === extra,
+    hasSwipeExtra: !!swipeExtra,
+    hasSwipeReasoning: Object.prototype.hasOwnProperty.call(swipeExtra || {}, 'reasoning'),
+    swipeReasoning: swipeExtra?.reasoning,
+    hasSwipeReasoningType: Object.prototype.hasOwnProperty.call(swipeExtra || {}, 'reasoning_type'),
+    swipeReasoningType: swipeExtra?.reasoning_type,
     swipeId: message?.swipe_id,
     swipes: message?.swipes, hasSwipe,
     swipe: hasSwipe ? message.swipes[message.swipe_id] : undefined,
@@ -94,7 +108,21 @@ export function sameMessageState(message, state) {
 }
 
 export function sameTextSnapshot(current, state) {
-  return !!state && ['mes', 'hasDisplay', 'display', 'swipeDisplay', 'swipeId', 'swipes', 'hasSwipe', 'swipe']
+  if (!state) return false;
+  const baseSame = [
+    'mes', 'hasDisplay', 'display', 'swipeDisplay',
+    'hasReasoning', 'reasoning', 'hasReasoningType', 'reasoningType',
+    'swipeId', 'swipes', 'hasSwipe', 'swipe',
+  ].every(key => Object.is(current[key], state[key]));
+  if (!baseSame) return false;
+  // A host may materialize swipe_info[swipeId].extra by cloning message.extra after MESSAGE_RECEIVED.
+  if (!state.hasSwipeInfo && current.hasSwipeInfo && !current.swipeExtraSame) {
+    return Object.is(current.hasSwipeReasoning, state.hasReasoning) &&
+      Object.is(current.swipeReasoning, state.reasoning) &&
+      Object.is(current.hasSwipeReasoningType, state.hasReasoningType) &&
+      Object.is(current.swipeReasoningType, state.reasoningType);
+  }
+  return ['hasSwipeReasoning', 'swipeReasoning', 'hasSwipeReasoningType', 'swipeReasoningType']
     .every(key => Object.is(current[key], state[key]));
 }
 

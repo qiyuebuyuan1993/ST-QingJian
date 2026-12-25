@@ -26,7 +26,7 @@ function setupTheme(overlay) {
 
 // Navigation can dismiss just this preview without touching another host popup.
 export function openRepairPreview(preview, isCurrent) {
-  const { release, warnings, strategyLabel } = preview;
+  const { release, warnings, strategyLabel, collectedReasoning = [] } = preview;
   const previousFocus = document.activeElement;
   const overlay = document.createElement('div');
   overlay.className = 'rl-modal rl-repair-preview';
@@ -34,9 +34,12 @@ export function openRepairPreview(preview, isCurrent) {
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-label', '确认修复');
+  const collectedCount = Array.isArray(collectedReasoning) ? collectedReasoning.length : 0;
   const scope = release
     ? '将移除当前显示副本，可能包括译文。原文和其他候选不变。请先核对文字和生图 TAG。'
-    : '应用后将修改聊天原文，并同步当前候选回复。';
+    : collectedCount
+      ? `应用后将修改聊天原文、同步当前候选回复，并将 ${collectedCount} 段思考内容收进酒馆推理块（保留已有推理）。`
+      : '应用后将修改聊天原文，并同步当前候选回复。';
   overlay.innerHTML = `<div class="rl-modal-content">
     <div class="rl-modal-header">
       <h3>${icon('M18 12V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5M8 8h6M8 12h3M14 18l2.5 2.5L22 15')}确认修复</h3>

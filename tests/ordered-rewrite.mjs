@@ -101,7 +101,7 @@ test('the first closed body and final TT frame are clean before an early rewrite
   await events.emit('GENERATION_ENDED', 1);
   assert.equal(reply.mes, clean);
   assert.deepEqual(reply.swipes, [clean, 'other']);
-  assert.deepEqual(reply.extra, { keep: 1 });
+  assert.deepEqual(reply.extra, { keep: 1, reasoning: 'private', reasoning_type: 'parsed' });
   assert.equal(messageModifier.canUndo('0'), true);
 });
 
@@ -114,8 +114,11 @@ test('an already filtered final frame does not leave a duplicate that hides subs
   reply.swipe_info = [{ extra: { display_text: clean, receipt: 7 } }, { extra: { display_text: 'other' } }];
   await events.emit('GENERATION_ENDED', 1);
   assert.equal(reply.mes, clean);
-  assert.deepEqual(reply.extra, { keep: 1 });
-  assert.deepEqual(reply.swipe_info, [{ extra: { receipt: 7 } }, { extra: { display_text: 'other' } }]);
+  assert.deepEqual(reply.extra, { keep: 1, reasoning: 'private', reasoning_type: 'parsed' });
+  assert.deepEqual(reply.swipe_info, [
+    { extra: { receipt: 7, reasoning: 'private', reasoning_type: 'parsed' } },
+    { extra: { display_text: 'other' } },
+  ]);
   assert.equal(messageModifier.canUndo('0'), true);
   reply.mes = mapped;
   assert.equal(reply.extra.display_text ?? reply.mes, mapped);
@@ -135,8 +138,11 @@ test('a raw copy captured just before the last frame cannot hide the repaired bo
   await events.emit('MESSAGE_RECEIVED', 0, 'normal');
   assert.deepEqual(repaints, [clean]);
   assert.equal(reply.mes, clean);
-  assert.deepEqual(reply.extra, { keep: 1 });
-  assert.deepEqual(reply.swipe_info, [{ extra: { receipt: 7 } }, { extra: { display_text: 'other' } }]);
+  assert.deepEqual(reply.extra, { keep: 1, reasoning: 'private', reasoning_type: 'parsed' });
+  assert.deepEqual(reply.swipe_info, [
+    { extra: { receipt: 7, reasoning: 'private', reasoning_type: 'parsed' } },
+    { extra: { display_text: 'other' } },
+  ]);
   assert.ok(messageModifier.canUndo('0'));
   reply.mes += '<bbi_image>sky</bbi_image>';
   assert.equal(reply.extra.display_text ?? reply.mes, reply.mes);

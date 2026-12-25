@@ -355,7 +355,7 @@ test('两个开关独立且默认关闭；无用户规则的手动修复仅走 m
   assert.ok(!message.mes.includes('<thinking>'));
   assert.ok(message.mes.includes(sdcEnd('2年春1日', '周一', '00:00')));
   assert.ok(message.mes.includes('<版权水印>water</版权水印>'));
-  assert.equal(message.extra.reasoning, 'host-owned');
+  assert.equal(message.extra.reasoning, 'host-owned\n\n泄漏');
   assert.equal(message.extra.keep, 1);
   assert.equal(Object.hasOwn(message.extra, 'display_text'), false);
   assert.equal(message.swipes[0], message.mes);
@@ -403,7 +403,7 @@ test('自动修复受 autoFix 门控、只写一次且不会因自身渲染事�
   __testContext.eventSource.emit('MESSAGE_RECEIVED', 0);
   await applied;
   assert.equal(__testContext.chat[0].mes, '<content>正文</content>');
-  assert.equal(__testContext.chat[0].extra.reasoning, 'host-owned');
+  assert.equal(__testContext.chat[0].extra.reasoning, 'host-owned\n\n泄漏');
   assert.equal(saves, 1);
 
   __testContext.eventSource.emit('MESSAGE_RECEIVED', 0);

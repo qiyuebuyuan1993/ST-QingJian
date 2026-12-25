@@ -65,7 +65,12 @@ export function filterIncomingFrames(entry, settings, current) {
         if (last === true && stream.isFinished === true) {
           const result = transformContent(text, incomingSettings(entry, live, id, settings), live);
           body = result.content;
-          if (result.changed) entry.filtered = { message, text, body, strategies: result.strategies };
+          if (result.changed) {
+            entry.filtered = {
+              message, text, body, strategies: result.strategies,
+              extractedReasoning: result.details.reasoning?.extracted ?? [],
+            };
+          }
         } else if (!last) {
           body = filter(text);
         }

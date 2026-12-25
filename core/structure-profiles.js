@@ -776,6 +776,12 @@ export function buildProfileAnchorPatterns(profile) {
     const matcher = compileMarkerTemplate(profile.time.startTemplate, 'g');
     if (matcher) anchors.push(matcher);
   }
+  for (const auxiliary of profile.auxiliaries || []) {
+    const auxPattern = buildDelimiterPattern(auxiliary, { open: true });
+    if (auxPattern) {
+      anchors.push(new RegExp(auxPattern, isHtmlTagDelimiter(auxiliary) ? 'gi' : 'g'));
+    }
+  }
   return anchors;
 }
 

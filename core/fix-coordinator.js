@@ -74,12 +74,12 @@ export class FixCoordinator {
         if (!plan.success) return { ...rejected(plan.reason), warnings: plan.warnings };
         if (plan.message !== message || typeof plan.fixedContent !== 'string') return rejected('修复目标已变化');
         this.statistics.totalTasks++;
-        const { content, fixedContent, strategy, expectedState, warnings } = plan;
+        const { content, fixedContent, strategy, expectedState, warnings, extractedReasoning } = plan;
         const { defaultAutoFixAction, autoFix } = plan.settings.raw;
         const policy = { defaultAutoFixAction, autoFix };
         const preview = this.requireConfirmation || defaultAutoFixAction === 'preview' || plan.reviewDisplay;
         const applied = await messageModifier.modifyMessage(messageId, fixedContent, strategy,
-          preview, content, { lease, expectedState, warnings, policy });
+          preview, content, { lease, expectedState, warnings, policy, extractedReasoning });
         return { ...applied, reason: applied.metadata?.reason, warnings };
       });
       if (result.success) {

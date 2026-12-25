@@ -165,20 +165,29 @@ function expandRemovalToLine(source, start, end) {
   const before = source.slice(lineStart, start);
   const after = source.slice(end, lineEnd);
   if (!before.trim() && !after.trim()) {
-    return { start: lineStart, end: nextNewline === -1 ? source.length : nextNewline + 1 };
+    if (nextNewline !== -1) return { start: lineStart, end: nextNewline + 1 };
+    if (lineStart > 0) {
+      const breakStart = source[lineStart - 2] === '\r' ? lineStart - 2 : lineStart - 1;
+      return { start: breakStart, end: source.length };
+    }
+    return { start: lineStart, end: source.length };
   }
   return { start, end };
+}
+
+export function resolveRemovalRanges(source, removals, { trimLines = false } = {}) {
+  const ranges = removals
+    .map(range => trimLines ? expandRemovalToLine(source, range.start, range.end) : { start: range.start, end: range.end })
+    .filter(range => range.end > range.start)
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  return mergeRanges(ranges);
 }
 
 /**
  * 按原文区间删除文本；可选 trimLines 会整行删除仅由标记组成的行。
  */
 export function removeRanges(source, removals, { trimLines = false } = {}) {
-  let ranges = removals
-    .map(range => trimLines ? expandRemovalToLine(source, range.start, range.end) : { start: range.start, end: range.end })
-    .filter(range => range.end > range.start)
-    .sort((a, b) => a.start - b.start || a.end - b.end);
-  ranges = mergeRanges(ranges);
+  const ranges = resolveRemovalRanges(source, removals, { trimLines });
   if (!ranges.length) return source;
   let out = '';
   let cursor = 0;

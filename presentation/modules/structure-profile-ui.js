@@ -90,7 +90,7 @@ export class StructureProfileUI {
       discard: () => this.discardDraft(),
       'add-block': () => this.addBlock(),
       'default-tags': () => {
-        if (!window.confirm('把整段清理恢复为 think 和 thinking，并清空只删标签列表？保存档案后生效。')) return;
+        if (!window.confirm('把收进推理块的标签恢复为 think 和 thinking，并清空只删标签列表？保存档案后生效。')) return;
         field('reasoning-blocks').value = DEFAULT_REASONING_BLOCK_TAGS.join('\n');
         field('reasoning-tags-only').value = '';
         this.markDirty();

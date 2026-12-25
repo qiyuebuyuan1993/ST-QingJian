@@ -282,7 +282,12 @@ test('new reply is repaired before the first memory read and remains undoable af
   const reply = { mes: source, extra: { keep: true } };
   ctx.chat.push(reply);
   emit('MESSAGE_RECEIVED', 2, 'normal');
-  assert.deepEqual(reply, { mes: clean, extra: { keep: true }, swipe_id: 0, swipes: [clean] });
+  assert.deepEqual(reply, {
+    mes: clean,
+    extra: { keep: true, reasoning: 'secret', reasoning_type: 'parsed' },
+    swipe_id: 0,
+    swipes: [clean],
+  });
   reply.swipes[reply.swipe_id] = reply.mes;
   reply.swipe_info = [{ extra: { ...reply.extra } }];
   emit('GENERATION_ENDED', 3);
@@ -292,6 +297,8 @@ test('new reply is repaired before the first memory read and remains undoable af
   assert.equal((await messageModifier.undoModification('2')).success, true);
   assert.equal(reply.mes, source);
   assert.deepEqual(reply.swipes, [source]);
+  assert.deepEqual(reply.extra, { keep: true });
+  assert.deepEqual(reply.swipe_info[0].extra, { keep: true });
 });
 
 test('streaming ENDED without await is early enough for both consumers and repaints exactly once', async t => {

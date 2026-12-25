@@ -1,6 +1,7 @@
 import { getFreshContext, noteGenerationStarted, noteGenerationEnded, noteNavigation, noteFinalMessage,
   snapshotMessage, sameMessageState, chatIdentity, currentGenerationEpoch, memoryActive, isStreamingContext } from './host-context.js';
 import { messageModifier } from './message-modifier.js';
+import { refreshReasoningUI } from './message-write.js';
 import { directRepair, filterIncomingFrames, incomingTarget, waitForRewrite } from './incoming-repair.js';
 import { waitForMemory } from './memory-wait.js';
 import { recordDiagnostic } from './diagnostics.js';
@@ -75,11 +76,15 @@ function applyIncoming(entry, ctx, settings, lease = null) {
         detail: { messageId: String(message.id ?? index), warnings: outcome.warnings },
       }));
     }
-    if (ctx.streamingProcessor && outcome.changed) {
+    if (ctx.streamingProcessor && (outcome.changed || outcome.reasoningChanged)) {
       // The streaming bubble already exists. TT will send its normal render
       // event and save; never emit a second edit or received event.
-      const refresh = ctx.updateMessageBlock?.(index, message, { rerenderMessage: true });
-      Promise.resolve(refresh).catch(() => recordDiagnostic('write.incoming', { reason: 'refresh_failed' }));
+      const refresh = outcome.changed
+        ? ctx.updateMessageBlock?.(index, message, { rerenderMessage: true })
+        : undefined;
+      Promise.resolve(refresh)
+        .then(() => outcome.reasoningChanged ? refreshReasoningUI(index) : undefined)
+        .catch(() => recordDiagnostic('write.incoming', { reason: 'refresh_failed' }));
     }
   } catch {
     recordDiagnostic('write.incoming', { messageIndex: index, reason: 'incoming_failed', success: false });

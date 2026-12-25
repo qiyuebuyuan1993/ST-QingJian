@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { transformContent } from '../core/repair-service.js';
+import { mergeReasoningText, sanitizeLeakedReasoning } from '../core/reasoning-sanitizer.js';
 import { createStructureSettingsExport, importStructureSettingsText } from '../core/settings-transfer.js';
 import { validateStructureProfile } from '../core/structure-profiles.js';
 
@@ -140,4 +141,95 @@ test('tag modes round-trip through configuration import/export and conflicting r
     { blocks: ['content'], tagsOnly: [] },
     { blocks: ['think.*'], tagsOnly: [] },
   ]) assert.equal(validateStructureProfile({ ...profile, reasoning }).ok, false);
+});
+
+test('multiple think, thinking and custom blocks anywhere in a reply are extracted in document order', () => {
+  const active = { ...profile, reasoning: { blocks: ['think', 'thinking', 'planning'], tagsOnly: ['note'] } };
+  const text = [
+    '<think>第一段思考</think>',
+    '<content>正文前半<note>保留文本</note></content>',
+    '<planning>第二段规划</planning>',
+    '尾声',
+    '<thinking>第三段补充</thinking>',
+  ].join('\n');
+  const result = repair(text, active);
+  assert.equal(result.content, '<content>正文前半保留文本</content>\n尾声');
+  assert.deepEqual(result.details.reasoning.extracted, ['第一段思考', '第二段规划', '第三段补充']);
+});
+
+test('orphan leading reasoning and later complete blocks preserve original document order', () => {
+  const result = repair('开头残余思考</think>\n<thinking>第二段完整思考</thinking>\n' + body);
+  assert.equal(result.content, body);
+  assert.deepEqual(result.details.reasoning.extracted, ['开头残余思考', '第二段完整思考']);
+
+  const multiOrphan = repair('前半</think>\n收束</THINKING>\n' + body);
+  assert.equal(multiOrphan.content, body);
+  assert.deepEqual(multiOrphan.details.reasoning.extracted, ['前半\n收束']);
+});
+
+test('thinking blocks containing backticked or bare tags are collected intact without swallowing watermarks', () => {
+  const active = { ...profile, auxiliaries: ['<版权水印>', '<塔罗牌开场>'] };
+  const phaseBacktick = [
+    'Phase【落点起笔】',
+    '1. 附卷与输出格式：`<think>` 后输出 `<版权水印>`，接着输出 `<塔罗牌开场>`，再开启 `<content>` 依次放入SDC-start、SDC-end，闭合 `</content>` 后输出第二个 `<版权水印>`。',
+  ].join('\n');
+  const tail = '<版权水印>水印</版权水印>\n<塔罗牌开场>节制</塔罗牌开场>\n<content>真正正文</content>';
+  const backtickRes = repair(`<think>\n${phaseBacktick}\n</think>\n${tail}`, active);
+  assert.equal(backtickRes.content, tail);
+  assert.deepEqual(backtickRes.details.reasoning.extracted, [phaseBacktick]);
+
+  // Bare <think> and bare <content> mentioned inside <think>...</think> without backticks
+  const phaseBare = [
+    'Phase【落点起笔】',
+    '1. 附卷与输出格式：<think> 后输出 <版权水印>，接着输出 <塔罗牌开场>，再开启 <content> 依次放入SDC-start，闭合 </content> 后输出第二个 <版权水印>。',
+  ].join('\n');
+  const bareRes = repair(`<think>\n${phaseBare}\n</think>\n${tail}`, active);
+  assert.equal(bareRes.content, tail);
+  assert.deepEqual(bareRes.details.reasoning.extracted, [phaseBare]);
+
+  // Bare </think> mentioned inline inside <think>...</think>
+  const bareCloseText = `<think>\nPhase【落点起笔】\n1. 闭合 </think> 后输出 <版权水印>\n</think>\n${tail}`;
+  const bareCloseRes = repair(bareCloseText, active);
+  assert.equal(bareCloseRes.content, tail);
+  assert.deepEqual(bareCloseRes.details.reasoning.extracted, ['Phase【落点起笔】\n1. 闭合', '后输出 <版权水印>']);
+});
+
+test('unclosed or orphan-closing thinking mentioning bare content stops cleanly before real watermark or body', () => {
+  const active = { ...profile, auxiliaries: ['<版权水印>'] };
+  const tail = '<版权水印>真水印</版权水印>\n<content>真正正文</content>';
+
+  const orphanWithBareContent = `Phase【落点起笔】\n1. 再开启 <content> 依次放入内容，闭合 </content>\n</think>\n${tail}`;
+  const orphanRes = repair(orphanWithBareContent, active);
+  assert.equal(orphanRes.content, tail);
+  assert.deepEqual(orphanRes.details.reasoning.extracted, [
+    'Phase【落点起笔】\n1. 再开启 <content> 依次放入内容，闭合 </content>',
+  ]);
+
+  const unclosedWithBareContent = `<think>\nPhase【落点起笔】\n1. 再开启 <content> 依次放入内容\n${tail}`;
+  const unclosedRes = repair(unclosedWithBareContent, active);
+  assert.equal(unclosedRes.content, tail);
+  assert.deepEqual(unclosedRes.details.reasoning.extracted, [
+    'Phase【落点起笔】\n1. 再开启 <content> 依次放入内容',
+  ]);
+
+  // Real body between an unclosed <think> and a later closed <think> must never be swallowed
+  const sandwich = '<think>前半未闭合思考\n<content>真正正文</content>\n<think>后半完整思考</think>';
+  const sandwichRes = repair(sandwich, active);
+  assert.equal(sandwichRes.content, '<content>真正正文</content>');
+  assert.deepEqual(sandwichRes.details.reasoning.extracted, ['前半未闭合思考', '后半完整思考']);
+
+  // A stray </think> inside real body when a second <content> follows must still preserve the first body
+  const twoBodies = '<content>第一段</think>后半</content>\n<content>第二段</content>';
+  const twoBodiesRes = repair(twoBodies, active);
+  assert.equal(twoBodiesRes.content, '<content>第一段后半</content>\n<content>第二段</content>');
+  assert.deepEqual(twoBodiesRes.details.reasoning.extracted, []);
+});
+
+test('mergeReasoningText appends without overwriting existing reasoning and deduplicates only whole blocks', () => {
+  assert.equal(mergeReasoningText('', ['思考一', '思考二']), '思考一\n\n思考二');
+  assert.equal(mergeReasoningText('原有推理', ['泄露一', '泄露二']), '原有推理\n\n泄露一\n\n泄露二');
+  assert.equal(mergeReasoningText('原有推理\n\n泄露一', ['泄露一', '泄露二']), '原有推理\n\n泄露一\n\n泄露二');
+  // Short word inside a longer sentence must not be falsely treated as duplicate
+  assert.equal(mergeReasoningText('这是一段包含好字的完整推理', ['好']), '这是一段包含好字的完整推理\n\n好');
+  assert.equal(sanitizeLeakedReasoning('<think>   </think>\n<content>正文</content>').extracted.length, 0);
 });

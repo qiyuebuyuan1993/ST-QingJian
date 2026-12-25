@@ -642,6 +642,7 @@ async function showStructureConfirmation(detail) {
     before: String(detail.originalContent ?? ''),
     after: String(detail.newContent ?? ''),
     bodyOpen: profile?.body?.open,
+    collectedReasoning: detail.collectedReasoning || [],
     release, strategyLabel, warnings,
   }, () => backendController?.isPreviewCurrent(detail.token));
   const entry = { token: detail.token, popup };

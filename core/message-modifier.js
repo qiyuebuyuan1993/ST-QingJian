@@ -4,17 +4,48 @@ import { waitForMemory } from './memory-wait.js';
 import { transformContent } from './repair-service.js';
 import { recordDiagnostic } from './diagnostics.js';
 import { withMessageWriteLease, ownsWriteLease } from './message-write-lease.js';
-import { applyText, rollbackText, saveChange } from './message-write.js';
+import { applyText, reasoningStateChanged, rollbackText, saveChange } from './message-write.js';
 import { withoutDisplay } from './display-text.js';
+import { mergeReasoningText } from './reasoning-sanitizer.js';
 import { rewriteBusy, rewriteJob } from './tuiqiao.js';
 
 let previewSequence = 0;
 const failure = (reason, details) => ({ success: false, metadata: { reason, ...details } });
 
+function withCollectedReasoning(state, extracted) {
+  const segments = Array.isArray(extracted)
+    ? extracted.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean)
+    : [];
+  if (!segments.length) return state;
+  const next = { ...state };
+  const merged = mergeReasoningText(state.reasoning, segments);
+  if (merged) {
+    next.hasReasoning = true;
+    next.reasoning = merged;
+    if (!state.hasReasoningType || !state.reasoningType) {
+      next.hasReasoningType = true;
+      next.reasoningType = 'parsed';
+    }
+  }
+  if (state.hasSwipeInfo && !state.swipeExtraSame) {
+    const swipeBase = state.hasSwipeReasoning ? state.swipeReasoning : state.reasoning;
+    const mergedSwipe = mergeReasoningText(swipeBase, segments);
+    if (mergedSwipe) {
+      next.hasSwipeReasoning = true;
+      next.swipeReasoning = mergedSwipe;
+      if (!state.hasSwipeReasoningType || !state.swipeReasoningType) {
+        next.hasSwipeReasoningType = true;
+        next.swipeReasoningType = state.reasoningType || 'parsed';
+      }
+    }
+  }
+  return next;
+}
+
 function previewDetail(request) {
-  const { messageId, token, scope, originalContent, newContent, strategy, warnings } = request;
+  const { messageId, token, scope, originalContent, newContent, strategy, warnings, extractedReasoning } = request;
   return { messageId, token, target: { ...scope }, originalContent, newContent, strategy,
-    warnings: [...warnings], timestamp: new Date() };
+    warnings: [...warnings], collectedReasoning: [...(extractedReasoning || [])], timestamp: new Date() };
 }
 
 export class MessageModifier {
@@ -74,13 +105,17 @@ export class MessageModifier {
 
     // Pin the text fields, before any wait.
     const before = snapshotMessage(message);
-    const after = withoutDisplay(before, { otherSource: newContent });
+    const extractedReasoning = !release && Array.isArray(options.extractedReasoning) ? options.extractedReasoning : [];
+    const after = withCollectedReasoning(
+      withoutDisplay(before, { otherSource: newContent }),
+      extractedReasoning,
+    );
     if (!release) {
       after.mes = newContent;
       if (before.hasSwipe) after.swipe = newContent;
     }
     const request = { messageId, target, scope: { mode: release ? 'restore' : 'source' }, before, after, revision: this.revision,
-      policy: options.policy, originalContent, newContent, strategy, warnings: options.warnings || [] };
+      policy: options.policy, originalContent, newContent, strategy, warnings: options.warnings || [], extractedReasoning };
     if (!this.allowed(request)) return failure('设置已变化，本次修复已取消');
     if (!preview) return this.apply(request, options.lease);
 
@@ -184,21 +219,26 @@ export class MessageModifier {
   // vocabulary rewrite invalidates this snapshot and must never be undone here.
   recordFilteredFrame(target, frame) {
     const { message, index } = target;
-    if (!frame || frame.message !== message || frame.body !== message.mes) return;
+    if (!frame || frame.message !== message || frame.body !== message.mes) return null;
     const received = snapshotMessage(message);
-    if (received.hasSwipe && received.swipe !== received.mes) return;
+    if (received.hasSwipe && received.swipe !== received.mes) return null;
     // TT or a decorator may have mirrored an already filtered last frame.
     // The source is clean here, so the normal transform below would be a no-op.
-    const after = withoutDisplay(received, { otherSource: frame.text, incoming: true });
+    const cleaned = withoutDisplay(received, { otherSource: frame.text, incoming: true });
+    const after = withCollectedReasoning(cleaned, frame.extractedReasoning);
+    const reasoningChanged = reasoningStateChanged(received, after);
     if (!sameTextSnapshot(after, received)) {
       try { applyText(message, after); }
       catch (error) { rollbackText(message, received, after); throw error; }
     }
-    const before = { ...after, mes: frame.text };
-    if (after.hasSwipe) before.swipe = frame.text;
+    const before = { ...cleaned, mes: frame.text };
+    if (cleaned.hasSwipe) before.swipe = frame.text;
     this.record(target, frame.text, after.mes, frame.strategies.join(','), before, after);
     recordDiagnostic('write.incoming', { messageIndex: index, success: true, streaming: true });
-    return !!received.display && received.display !== received.mes && !after.hasDisplay;
+    return {
+      repaint: !!received.display && received.display !== received.mes && !after.hasDisplay,
+      reasoningChanged,
+    };
   }
 
   // TT owns the render and save. Never let a late queued callback mutate this turn.
@@ -210,16 +250,25 @@ export class MessageModifier {
     let outcome = null;
     const apply = lease => {
       if (!accepting || !ownsWriteLease(lease, ctx.chat)) return;
-      const repaint = frame && isCurrentMessageTarget(target) && this.recordFilteredFrame(target, frame);
+      const filtered = frame && isCurrentMessageTarget(target) ? this.recordFilteredFrame(target, frame) : null;
       const before = snapshotMessage(message);
       const result = transformContent(before.mes, settings, ctx);
       if (!result.changed) {
-        outcome = { changed: !!repaint, warnings: result.warnings };
+        outcome = {
+          changed: !!filtered?.repaint,
+          reasoningChanged: !!filtered?.reasoningChanged,
+          warnings: result.warnings,
+        };
         return;
       }
-      const after = withoutDisplay(before, { otherSource: result.content, incoming: true });
+      const extractedReasoning = result.details.reasoning?.extracted ?? [];
+      const after = withCollectedReasoning(
+        withoutDisplay(before, { otherSource: result.content, incoming: true }),
+        extractedReasoning,
+      );
       after.mes = result.content;
       if (before.hasSwipe) after.swipe = after.mes;
+      const reasoningChanged = !!filtered?.reasoningChanged || reasoningStateChanged(before, after);
       const fresh = getFreshContext();
       if (!isCurrentMessageTarget(target, fresh) || target.boundary.tail !== message ||
           !sameMessageState(message, before)) return;
@@ -239,7 +288,7 @@ export class MessageModifier {
           ? { ...before, swipe: before.mes, hasSwipe: true, swipes: written.swipes, swipeId: written.swipeId }
           : before;
         this.record(target, before.mes, after.mes, result.strategies.join(','), undo, written);
-        outcome = { changed: true, warnings: result.warnings };
+        outcome = { changed: true, reasoningChanged, warnings: result.warnings };
       } catch (error) {
         if (first && message.swipes === first) {
           delete message.swipes;

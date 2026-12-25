@@ -12,11 +12,63 @@ function writeSwipeDisplay(extra, state) {
   }
 }
 
+function writeReasoningFields(extra, { hasReasoning, reasoning, hasReasoningType, reasoningType }) {
+  if (hasReasoning) {
+    if (!Object.hasOwn(extra, 'reasoning') || extra.reasoning !== reasoning) extra.reasoning = reasoning;
+  } else {
+    delete extra.reasoning;
+  }
+  if (hasReasoningType) {
+    if (!Object.hasOwn(extra, 'reasoning_type') || extra.reasoning_type !== reasoningType) extra.reasoning_type = reasoningType;
+  } else {
+    delete extra.reasoning_type;
+  }
+}
+
+function writeMessageReasoning(message, state) {
+  if (state.hasReasoning || state.hasReasoningType) {
+    const extra = message.extra ??= {};
+    writeReasoningFields(extra, state);
+  } else if (message.extra) {
+    delete message.extra.reasoning;
+    delete message.extra.reasoning_type;
+    if (!state.hasExtra && !Object.keys(message.extra).length) delete message.extra;
+  }
+}
+
+function writeSwipeReasoning(message, state) {
+  if (!state.hasSwipe || state.swipeExtraSame) return;
+  const entry = message.swipe_info?.[state.swipeId];
+  if (!entry || typeof entry !== 'object' || entry.extra === message.extra) return;
+  const hasReasoning = state.hasSwipeInfo ? state.hasSwipeReasoning : state.hasReasoning;
+  const reasoning = state.hasSwipeInfo ? state.swipeReasoning : state.reasoning;
+  const hasReasoningType = state.hasSwipeInfo ? state.hasSwipeReasoningType : state.hasReasoningType;
+  const reasoningType = state.hasSwipeInfo ? state.swipeReasoningType : state.reasoningType;
+  if (hasReasoning || hasReasoningType) {
+    const extra = entry.extra ??= {};
+    writeReasoningFields(extra, { hasReasoning, reasoning, hasReasoningType, reasoningType });
+  } else if (entry.extra) {
+    delete entry.extra.reasoning;
+    delete entry.extra.reasoning_type;
+    if (!state.hasSwipeExtra && state.hasSwipeInfo && !Object.keys(entry.extra).length) delete entry.extra;
+  }
+}
+
+export function reasoningStateChanged(before, after) {
+  return !before || !after ||
+    before.hasReasoning !== after.hasReasoning ||
+    before.reasoning !== after.reasoning ||
+    before.hasReasoningType !== after.hasReasoningType ||
+    before.reasoningType !== after.reasoningType;
+}
+
 export function applyText(message, state) {
   if (message.mes !== state.mes) message.mes = state.mes;
   writeDisplay(message, state);
+  writeMessageReasoning(message, state);
   const selected = state.hasSwipe && message.swipe_info?.[state.swipeId]?.extra;
   if (selected && selected !== message.extra) writeSwipeDisplay(selected, state);
+  writeSwipeReasoning(message, state);
   if (state.hasSwipe && message.swipes[state.swipeId] !== state.swipe) message.swipes[state.swipeId] = state.swipe;
 }
 
@@ -24,10 +76,25 @@ export function rollbackText(message, before, after) {
   if (message.swipe_id !== after.swipeId) return;
   const ownsDisplay = Object.hasOwn(message.extra || {}, 'display_text') === after.hasDisplay &&
     message.extra?.display_text === after.display;
+  const ownsReasoning = Object.hasOwn(message.extra || {}, 'reasoning') === after.hasReasoning &&
+    message.extra?.reasoning === after.reasoning &&
+    Object.hasOwn(message.extra || {}, 'reasoning_type') === after.hasReasoningType &&
+    message.extra?.reasoning_type === after.reasoningType;
   if (after.mes !== before.mes && message.mes === after.mes) message.mes = before.mes;
   if (message.mes === before.mes && ownsDisplay) writeDisplay(message, before);
-  const extra = after.hasSwipe && message.swipe_info?.[after.swipeId]?.extra;
-  if (extra && extra !== message.extra && message.mes === before.mes && extra.display_text === after.swipeDisplay) writeSwipeDisplay(extra, before);
+  if (message.mes === before.mes && ownsReasoning) writeMessageReasoning(message, before);
+  const swipeEntry = after.hasSwipe ? message.swipe_info?.[after.swipeId] : null;
+  const extra = swipeEntry?.extra;
+  if (extra && extra !== message.extra && message.mes === before.mes && extra.display_text === after.swipeDisplay) {
+    writeSwipeDisplay(extra, before);
+  }
+  if (after.hasSwipeInfo && !after.swipeExtraSame && swipeEntry && swipeEntry.extra !== message.extra) {
+    const ownsSwipeReasoning = Object.hasOwn(swipeEntry.extra || {}, 'reasoning') === after.hasSwipeReasoning &&
+      swipeEntry.extra?.reasoning === after.swipeReasoning &&
+      Object.hasOwn(swipeEntry.extra || {}, 'reasoning_type') === after.hasSwipeReasoningType &&
+      swipeEntry.extra?.reasoning_type === after.swipeReasoningType;
+    if (message.mes === before.mes && ownsSwipeReasoning) writeSwipeReasoning(message, before);
+  }
   if (after.hasSwipe && after.swipe !== before.swipe && message.swipes === after.swipes &&
       message.swipes[after.swipeId] === after.swipe) message.swipes[after.swipeId] = before.swipe;
 }
@@ -37,7 +104,22 @@ function hostExports() {
   return hostModule ??= import('../../../../../script.js').catch(() => null);
 }
 
-async function render({ index, message }, current) {
+let reasoningModule;
+function reasoningExports() {
+  return reasoningModule ??= import('../../../../../scripts/reasoning.js')
+    .catch(() => import('/scripts/reasoning.js'))
+    .catch(() => null);
+}
+
+export async function refreshReasoningUI(index) {
+  const ctx = getFreshContext();
+  const fn = typeof ctx?.updateReasoningUI === 'function' ? ctx.updateReasoningUI.bind(ctx)
+    : typeof globalThis.updateReasoningUI === 'function' ? globalThis.updateReasoningUI
+    : (ctx?.eventSource || globalThis.eventSource) ? (await reasoningExports())?.updateReasoningUI : null;
+  if (typeof fn === 'function') await fn(Number(index));
+}
+
+async function render({ index, message }, current, { reasoningChanged = false } = {}) {
   const ctx = getFreshContext();
   const host = typeof ctx.updateMessageBlock === 'function' ? ctx :
     typeof globalThis.updateMessageBlock === 'function' ? globalThis : await hostExports();
@@ -48,6 +130,9 @@ async function render({ index, message }, current) {
     typeof globalThis.finalizeMessageContent === 'function' ? globalThis :
     (ctx.eventSource || globalThis.eventSource) ? await hostExports() : null;
   if (current()) await ready?.finalizeMessageContent?.(index);
+  if (reasoningChanged && current()) {
+    await refreshReasoningUI(index).catch(() => {});
+  }
 }
 
 function notifyDecorators(index) {
@@ -84,6 +169,7 @@ export async function saveChange({ target, messageId, before, after, bodyRepair 
   const detail = { messageId, chat, chatId, message };
   if (bodyRepair) detail.bodyRepair = true;
   const sourceChanged = before.mes !== after.mes || before.swipe !== after.swipe;
+  const reasoningChanged = reasoningStateChanged(before, after);
   const current = () => {
     const ctx = getFreshContext();
     return isCurrentMessageTarget(target, ctx) && !isStreamingContext(ctx) &&
@@ -119,7 +205,7 @@ export async function saveChange({ target, messageId, before, after, bodyRepair 
     check(before);
     wrote = true;
     applyText(message, after);
-    await render(target, current);
+    await render(target, current, { reasoningChanged });
     check(after);
     const ctx = getFreshContext();
     const save = ctx.saveChat || ctx.saveChatConditional;
@@ -139,7 +225,7 @@ export async function saveChange({ target, messageId, before, after, bodyRepair 
     if (wrote && !rollbackSkipped) {
       rollbackText(message, before, after);
       try {
-        if (current()) await render(target, current);
+        if (current()) await render(target, current, { reasoningChanged });
         restored = current() && sameMessageState(message, before);
       } catch { /* A second render failure must not be reported as a saved edit. */ }
     }
