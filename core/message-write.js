@@ -63,6 +63,23 @@ export function reasoningStateChanged(before, after) {
 }
 
 export function applyText(message, state) {
+  // Older extensions can shallow-copy extra into several swipe records.
+  // Isolate only the selected metadata before writing collected reasoning.
+  const info = message.swipe_info;
+  const page = state.hasSwipe && info?.[state.swipeId];
+  if (Array.isArray(info) && info.length > 1 &&
+      (message.extra?.reasoning !== state.reasoning || page?.extra?.reasoning !== state.swipeReasoning)) {
+    const shared = extra => extra && info.some((entry, i) => i !== state.swipeId && entry?.extra === extra);
+    const linked = page?.extra && page.extra === message.extra;
+    if (shared(message.extra)) message.extra = { ...message.extra };
+    if (shared(page?.extra)) {
+      // Keep the page identity pinned by the rewrite/undo integration.
+      const isolated = linked ? message.extra : { ...page.extra };
+      if (info.some((entry, i) => i !== state.swipeId && entry === page)) {
+        info[state.swipeId] = { ...page, extra: isolated };
+      } else page.extra = isolated;
+    }
+  }
   if (message.mes !== state.mes) message.mes = state.mes;
   writeDisplay(message, state);
   writeMessageReasoning(message, state);
@@ -212,7 +229,7 @@ export async function saveChange({ target, messageId, before, after, bodyRepair 
     if (typeof save !== 'function') throw new Error('聊天保存接口不可用');
     saveStarted = true;
     const receipt = await save.call(ctx);
-    if (receipt === false || (bodyRepair && (receipt?.ok === false || receipt?.success === false))) {
+    if (receipt === false || receipt?.ok === false || receipt?.success === false) {
       throw new Error('宿主未保存聊天');
     }
     check(after);

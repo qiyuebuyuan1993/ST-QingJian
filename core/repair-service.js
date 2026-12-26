@@ -58,9 +58,13 @@ export function streamingReasoningFilter(settings) {
   if (!normalizeRepairSettings(settings).removeLeakedReasoning) return text => text;
   const options = reasoningOptions(readStructureProfiles(settings).activeProfile);
   const names = new Set([...(options.tagRules?.blocks ?? DEFAULT_REASONING_BLOCK_TAGS), ...(options.tagRules?.tagsOnly ?? [])]);
-  return text => {
+  return (text, onFiltered) => {
     for (const [, name] of text.matchAll(/<\/?([^\s<>/]+)(?=[\s>])/gu)) {
-      if (names.has(name.toLowerCase())) return sanitizeLeakedReasoning(text, options).content;
+      if (names.has(name.toLowerCase())) {
+        const result = sanitizeLeakedReasoning(text, options);
+        if (result.changed) onFiltered?.(result.extracted);
+        return result.content;
+      }
     }
     return text;
   };

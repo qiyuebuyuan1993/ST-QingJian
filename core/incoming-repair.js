@@ -1,5 +1,5 @@
 import { getFreshContext, chatIdentity, hasValidSwipe,
-  captureMessageTarget, isCurrentMessageTarget } from './host-context.js';
+  captureMessageTarget, isCurrentMessageTarget, canCollectReasoning } from './host-context.js';
 import { hasEnabledFeature, streamingReasoningFilter, transformContent } from './repair-service.js';
 import { getMessageWriteCoordinator } from './messageWriteCoordinator.js';
 import { withMessageWriteLease } from './message-write-lease.js';
@@ -47,6 +47,7 @@ export function filterIncomingFrames(entry, settings, current) {
   // Pin the recipient before filtering. Finalization awaits other handlers
   // between the last frame and ENDED, even when the text stays identical.
   entry.frameTarget ??= captureMessageTarget(ctx, index);
+  entry.frameStream = stream;
   const filter = streamingReasoningFilter(settings);
   const render = stream.onProgressStreaming;
   const own = Object.hasOwn(stream, 'onProgressStreaming');
@@ -56,30 +57,47 @@ export function filterIncomingFrames(entry, settings, current) {
     else delete stream.onProgressStreaming;
   };
   function filtered(id, text, last, ...rest) {
-    let body = text;
+    let body = text, extractedReasoning, strategies, track = false;
     try {
       const live = getFreshContext();
       if (this === stream && id === index && typeof text === 'string' && current() &&
           live?.streamingProcessor === stream && !stream.isStopped && !stream.abortController?.signal?.aborted &&
           incomingTarget(entry, live, id, stream.type) === message) {
+        track = true;
         if (last === true && stream.isFinished === true) {
           const result = transformContent(text, incomingSettings(entry, live, id, settings), live);
           body = result.content;
-          if (result.changed) {
-            entry.filtered = {
-              message, text, body, strategies: result.strategies,
-              extractedReasoning: result.details.reasoning?.extracted ?? [],
-            };
-          }
+          strategies = result.strategies;
+          extractedReasoning = result.details.reasoning?.extracted ?? [];
         } else if (!last) {
-          body = filter(text);
+          body = filter(text, parts => { extractedReasoning = parts; });
         }
+        if (extractedReasoning?.length && !canCollectReasoning(message)) body = text;
       }
     } catch {
+      body = text;
       recordDiagnostic('write.incoming', { messageIndex: id, success: false, reason: 'frame_failed' });
     }
     if (last === true) detach();
-    return render.call(this, id, body, last, ...rest);
+    if (!track) return render.call(this, id, body, last, ...rest);
+
+    // Frames are cumulative, not deltas. Only the last delivered frame can
+    // be collected. TT/ST apply their own whitespace and regex rules inside
+    // render, before returning control to the generation lifecycle.
+    const sequence = entry.frameNumber = (entry.frameNumber ?? 0) + 1;
+    const prior = message.mes;
+    const frame = body !== text && (last || extractedReasoning?.length)
+      ? { message, text, body, strategies, extractedReasoning, final: last === true } : null;
+    const result = render.call(this, id, body, last, ...rest);
+    if (!frame && !entry.filtered) return result;
+    const delivered = value => {
+      if (sequence !== entry.frameNumber || !isCurrentMessageTarget(entry.frameTarget)) return value;
+      const repeated = entry.filtered?.body === body && entry.filtered?.rendered === prior;
+      if (frame && (message.mes !== prior || repeated) && message.mes !== text) frame.rendered = message.mes;
+      entry.filtered = frame;
+      return value;
+    };
+    return typeof result?.then === 'function' ? result.then(delivered) : delivered(result);
   }
   stream.onProgressStreaming = filtered;
   entry.detach = detach;

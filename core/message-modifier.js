@@ -1,5 +1,5 @@
 import { captureMessageTarget, chatIdentity, findMessage, getFreshContext, isCurrentMessageTarget,
-  isStreamingContext, memoryActive, sameMessageState, sameTextSnapshot, snapshotMessage } from './host-context.js';
+  isStreamingContext, memoryActive, sameMessageState, sameTextSnapshot, snapshotMessage, canCollectReasoning } from './host-context.js';
 import { waitForMemory } from './memory-wait.js';
 import { transformContent } from './repair-service.js';
 import { recordDiagnostic } from './diagnostics.js';
@@ -11,6 +11,7 @@ import { rewriteBusy, rewriteJob } from './tuiqiao.js';
 
 let previewSequence = 0;
 const failure = (reason, details) => ({ success: false, metadata: { reason, ...details } });
+const unavailable = '当前回复的推理栏无法安全写入，已保留原文。';
 
 function withCollectedReasoning(state, extracted) {
   const segments = Array.isArray(extracted)
@@ -106,6 +107,10 @@ export class MessageModifier {
     // Pin the text fields, before any wait.
     const before = snapshotMessage(message);
     const extractedReasoning = !release && Array.isArray(options.extractedReasoning) ? options.extractedReasoning : [];
+    if (extractedReasoning.length && before.hasSwipe && before.mes !== before.swipe) {
+      return failure('当前回复与所选候选页尚未同步，已保留原文。请确认翻页后重试。');
+    }
+    if (extractedReasoning.length && !canCollectReasoning(message)) return failure(unavailable);
     const after = withCollectedReasoning(
       withoutDisplay(before, { otherSource: newContent }),
       extractedReasoning,
@@ -215,25 +220,34 @@ export class MessageModifier {
     return { ...result, messageId, newContent: after.display ?? after.mes };
   }
 
-  // Only offer undo if TT committed the exact filtered final frame. A later
-  // vocabulary rewrite invalidates this snapshot and must never be undone here.
-  recordFilteredFrame(target, frame) {
+  // A verified frame can contribute reasoning without authorizing a body
+  // rollback. TT and ST both remove line-end whitespace in cleanUpMessage.
+  recordFilteredFrame(target, frame, afterRewrite = false) {
     const { message, index } = target;
-    if (!frame || frame.message !== message || frame.body !== message.mes) return null;
+    if (!frame || frame.message !== message || (frame.extractedReasoning.length && !canCollectReasoning(message))) return null;
     const received = snapshotMessage(message);
     if (received.hasSwipe && received.swipe !== received.mes) return null;
+    const exact = frame.body === received.mes;
+    const trimmed = !exact && frame.extractedReasoning.length > 0 &&
+      frame.body.replace(/[^\S\r\n]+$/gm, '') === received.mes;
+    if (!exact && !trimmed && frame.rendered !== received.mes && !afterRewrite) return null;
+    const reversible = frame.final && (exact || trimmed) && !afterRewrite;
+    if (!reversible && !frame.extractedReasoning.length) return null;
     // TT or a decorator may have mirrored an already filtered last frame.
     // The source is clean here, so the normal transform below would be a no-op.
-    const cleaned = withoutDisplay(received, { otherSource: frame.text, incoming: true });
+    const cleaned = reversible ? withoutDisplay(received, { otherSource: frame.text, incoming: true }) : received;
     const after = withCollectedReasoning(cleaned, frame.extractedReasoning);
     const reasoningChanged = reasoningStateChanged(received, after);
     if (!sameTextSnapshot(after, received)) {
       try { applyText(message, after); }
       catch (error) { rollbackText(message, received, after); throw error; }
     }
-    const before = { ...cleaned, mes: frame.text };
-    if (cleaned.hasSwipe) before.swipe = frame.text;
-    this.record(target, frame.text, after.mes, frame.strategies.join(','), before, after);
+    if (reversible) {
+      const original = trimmed ? frame.text.replace(/[^\S\r\n]+$/gm, '') : frame.text;
+      const before = { ...cleaned, mes: original };
+      if (cleaned.hasSwipe) before.swipe = original;
+      this.record(target, original, after.mes, frame.strategies.join(','), before, after);
+    }
     recordDiagnostic('write.incoming', { messageIndex: index, success: true, streaming: true });
     return {
       repaint: !!received.display && received.display !== received.mes && !after.hasDisplay,
@@ -241,8 +255,18 @@ export class MessageModifier {
     };
   }
 
+  // When another writer outlives the generation the host may have saved
+  // already. Recheck the original candidate and commit only its metadata.
+  async collectDelayed(target, frame, before, revision, lease) {
+    if (revision !== this.revision || !isCurrentMessageTarget(target) ||
+        !sameMessageState(target.message, before) || !canCollectReasoning(target.message)) return;
+    const after = withCollectedReasoning(before, frame.extractedReasoning);
+    if (sameTextSnapshot(before, after)) return;
+    return this.commit({ target, before, after, revision, messageId: String(target.id ?? target.index) }, lease);
+  }
+
   // TT owns the render and save. Never let a late queued callback mutate this turn.
-  repairIncoming(ctx, index, settings, heldLease = null, frame = null) {
+  repairIncoming(ctx, index, settings, heldLease = null, frame = null, afterRewrite = false) {
     const message = ctx.chat[index];
     const target = captureMessageTarget(ctx, index);
     if (!this.isEnabled || this.activeWrites.has(message)) return false;
@@ -250,7 +274,7 @@ export class MessageModifier {
     let outcome = null;
     const apply = lease => {
       if (!accepting || !ownsWriteLease(lease, ctx.chat)) return;
-      const filtered = frame && isCurrentMessageTarget(target) ? this.recordFilteredFrame(target, frame) : null;
+      const filtered = frame && isCurrentMessageTarget(target) ? this.recordFilteredFrame(target, frame, afterRewrite) : null;
       const before = snapshotMessage(message);
       const result = transformContent(before.mes, settings, ctx);
       if (!result.changed) {
@@ -262,6 +286,10 @@ export class MessageModifier {
         return;
       }
       const extractedReasoning = result.details.reasoning?.extracted ?? [];
+      if (extractedReasoning.length && !canCollectReasoning(message)) {
+        outcome = { changed: false, reasoningChanged: false, warnings: [...result.warnings, unavailable] };
+        return;
+      }
       const after = withCollectedReasoning(
         withoutDisplay(before, { otherSource: result.content, incoming: true }),
         extractedReasoning,

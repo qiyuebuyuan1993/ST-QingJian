@@ -72,6 +72,18 @@ export function messageSwipeId(message) {
   return Number.isInteger(message?.swipe_id) ? message.swipe_id : null;
 }
 
+// Never replace a host-specific reasoning payload with a plain string.
+// Check before filtering too: at receipt the original frame may be gone.
+export function canCollectReasoning(message) {
+  const writable = extra => extra == null || (typeof extra === 'object' && !Array.isArray(extra) &&
+    (extra.reasoning == null || typeof extra.reasoning === 'string') &&
+    ['reasoning', 'reasoning_type'].every(key => {
+      const property = Object.getOwnPropertyDescriptor(extra, key);
+      return property ? property.writable === true : Object.isExtensible(extra);
+    }));
+  return writable(message.extra) && writable(message.swipe_info?.[message.swipe_id]?.extra);
+}
+
 // Exact text-field snapshots. Memory/plugin metadata is deliberately excluded.
 export function snapshotMessage(message) {
   const hasSwipe = Array.isArray(message?.swipes) && Number.isInteger(message.swipe_id)

@@ -1,7 +1,9 @@
 import { getFreshContext, noteGenerationStarted, noteGenerationEnded, noteNavigation, noteFinalMessage,
-  snapshotMessage, sameMessageState, chatIdentity, currentGenerationEpoch, memoryActive, isStreamingContext } from './host-context.js';
+  snapshotMessage, sameMessageState, chatIdentity, currentGenerationEpoch, memoryActive, isStreamingContext,
+  isCurrentMessageTarget } from './host-context.js';
 import { messageModifier } from './message-modifier.js';
 import { refreshReasoningUI } from './message-write.js';
+import { withMessageWriteLease } from './message-write-lease.js';
 import { directRepair, filterIncomingFrames, incomingTarget, waitForRewrite } from './incoming-repair.js';
 import { waitForMemory } from './memory-wait.js';
 import { recordDiagnostic } from './diagnostics.js';
@@ -48,8 +50,10 @@ function onIncoming(index, type, ending = false) {
     entry.receipt = { index, type, message: current, swipe: current?.swipe_id, swipes: current?.swipes };
   }
   const message = incomingTarget(entry, ctx, index, type);
-  if (!message || (entry.message === message && message.mes === entry.state.mes)) return;
+  if (!message || (entry.message === message && message.mes === entry.state.mes &&
+      !entry.filtered?.extractedReasoning.length)) return;
   const stream = ctx.streamingProcessor;
+  if (entry.frameStream && stream && stream !== entry.frameStream) return;
   if ((ending && !stream) || (stream && (stream.isFinished !== true || stream.isStopped ||
       stream.abortController?.signal?.aborted || Number(stream.messageId) !== index))) return;
   const settings = readSettings?.();
@@ -63,7 +67,12 @@ function applyIncoming(entry, ctx, settings, lease = null) {
   const { index, message } = entry.target;
   try {
     const selected = incomingSettings(entry, ctx, index, settings);
-    const outcome = messageModifier.repairIncoming(ctx, index, selected, lease, entry.filtered);
+    // A coordinated rewrite can change the body while our first write is
+    // waiting. Only carry over a frame verified before that writer finished.
+    const frame = entry.filtered;
+    const afterRewrite = !!lease && entry.target.retry && entry.target.text !== message.mes &&
+      (frame?.body === entry.target.text || frame?.rendered === entry.target.text);
+    const outcome = messageModifier.repairIncoming(ctx, index, selected, lease, frame, afterRewrite);
     if (outcome) entry.filtered = null;
     entry.target.retry = !outcome;
     entry.target.text = message.mes;
@@ -89,6 +98,26 @@ function applyIncoming(entry, ctx, settings, lease = null) {
   } catch {
     recordDiagnostic('write.incoming', { messageIndex: index, reason: 'incoming_failed', success: false });
   }
+}
+
+// A stop, idle notification or busy queue can leave a rendered frame with
+// no normal receipt. Never run layout repair or edit interrupted text here.
+function collectRemainder(entry, ctx) {
+  const target = entry.frameTarget;
+  const frame = entry.filtered;
+  if (!frame?.extractedReasoning.length || entry.cancel.signal.aborted || !directRepair(readSettings?.()) ||
+      !isCurrentMessageTarget(target, ctx) || target.message.is_user || target.message.is_system ||
+      messageModifier.activeWrites.has(target.message)) return;
+  const before = snapshotMessage(target.message);
+  if ((before.hasSwipe && before.swipe !== before.mes) ||
+      (frame.body !== before.mes && frame.rendered !== before.mes)) return;
+  const revision = messageModifier.revision;
+  void withMessageWriteLease(ctx.chat, lease => {
+    if (generation !== entry) return messageModifier.collectDelayed(target, frame, before, revision, lease);
+    if (entry.cancel.signal.aborted || !isCurrentMessageTarget(target)) return;
+    const result = messageModifier.recordFilteredFrame(target, { ...frame, final: false });
+    if (result?.reasoningChanged) void refreshReasoningUI(target.index).catch(() => {});
+  }).catch(() => recordDiagnostic('write.incoming', { reason: 'interrupted_frame_failed', success: false }));
 }
 
 // This second listener must allow Lexicon's own MESSAGE_RECEIVED listener
@@ -302,11 +331,15 @@ export function ensureRepairLifecycle(getSettings, onMessage) {
   const interrupted = (entry, stream) => entry.cancel.signal.aborted || entry.signal?.aborted ||
     entry.target?.stop?.aborted || stream?.isStopped || stream?.abortController?.signal?.aborted ||
     (stream && stream.isFinished !== true);
-  const settled = () => {
+  const settled = (stopped = false) => {
     const entry = generation;
     if (!entry) return;
     const fresh = getFreshContext();
     const stream = fresh?.streamingProcessor;
+    if (entry.filtered && (!stream || (stream === entry.frameStream && stream.messageId === entry.frameTarget.index))) {
+      collectRemainder(entry, fresh);
+    }
+    if (stopped) entry.cancel.abort();
     const index = (fresh?.chat?.length ?? 0) - 1;
     const message = incomingTarget(entry, fresh, index, stream?.type ?? entry.type);
     const valid = message && !interrupted(entry, stream) && (!stream || Number(stream.messageId) === index) &&
@@ -333,8 +366,7 @@ export function ensureRepairLifecycle(getSettings, onMessage) {
     const ctx = getFreshContext();
     const stream = ctx?.streamingProcessor;
     const index = (ctx?.chat?.length ?? 0) - 1;
-    if (stopped) entry.cancel.abort();
-    if (interrupted(entry, stream)) return settled();
+    if (stopped || interrupted(entry, stream)) return settled(stopped);
     if (stream) onIncoming(index, stream.type, true);
     const finished = stream && handoff(entry, index);
     if (finished) return finished.then(() => { if (generation === entry) settled(); });
