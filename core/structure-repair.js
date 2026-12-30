@@ -27,7 +27,7 @@ import {
   tagNameOf,
   validateMarkerTemplate,
 } from './structure-profiles.js';
-import { completedBodyTail, parseTagLayout, repairLayoutBlocks } from './tag-layout.js';
+import { bodyRoots, completedBodyTail, markInlineBlocks, parseTagLayout, repairLayoutBlocks } from './tag-layout.js';
 import { findTimeMarkers } from './time-markers.js';
 import { bodyEdits } from './body-boundaries.js';
 
@@ -65,23 +65,74 @@ function findDelimiterMatches(text, delimiter, ranges, { open = true } = {}) {
   }
 }
 
-function findExternalBoundary(text, from, profile, ranges) {
-  const candidates = [];
-  const markers = [
-    ...(profile.auxiliaries || []),
-    // Configured trailing blocks are also valid external boundaries. Without
-    // this, a custom profile with no explicit watermark could never move the
-    // body close before its trailing blocks.
-    ...(profile.blocks || []).map(block => block.open),
-  ];
-  for (const marker of [...new Set(markers.filter(Boolean))]) {
-    for (const match of findDelimiterMatches(text, marker, ranges, { open: true })) {
-      if (match.index >= from) candidates.push({ index: match.index, markerIndex: match.index, marker: match[0], sourceMarker: marker });
+function literalBoundary(text, from, profile, ranges, anchors, roots) {
+  let first = Infinity;
+  let inline = false;
+  const limit = anchors.bodyClose?.start ?? anchors.timeEnd?.start ?? text.length;
+  const stop = Math.min(limit, anchors.timeEnd?.start ?? limit);
+  const lines = new Map();
+  for (const marker of profile.auxiliaries || []) {
+    if (tagNameOf(marker)) continue;
+    const matches = findDelimiterMatches(text, marker, ranges);
+    let root = 0;
+    for (const match of matches) {
+      if (match.index < from) continue;
+      while (root < roots.length && (roots[root].close?.end ?? roots[root].limit) <= match.index) root++;
+      if (roots[root]?.open.start <= match.index) continue;
+      // A bare auxiliary such as 【水印】 has no closing delimiter. Its
+      // own line can contain a value, but never consume later prose lines.
+      if (match.index < limit) {
+        const end = match.index < stop ? stop : limit;
+        if (!lines.has(end)) {
+          const start = text.slice(0, end).trimEnd().lastIndexOf('\n') + 1;
+          lines.set(end, end - text.slice(start, end).trimStart().length);
+        }
+        if (match.index !== lines.get(end)) {
+          inline = true;
+          continue;
+        }
+      }
+      first = Math.min(first, match.index);
+      break;
     }
   }
-  if (!candidates.length) return null;
-  candidates.sort((left, right) => left.index - right.index || right.marker.length - left.marker.length);
-  return includeBoundarySeparator(text, candidates[0]);
+  return { first, inline };
+}
+
+function legacyBounds(text, from, profile, ranges, anchors) {
+  const tags = new Set((profile.auxiliaries || []).map(tagNameOf).filter(Boolean));
+  for (const b of profile.blocks || []) tags.add(tagNameOf(b.open) || '#' + b.id);
+  const roots = tags.size || profile.auxiliaries?.length
+    ? bodyRoots(text, from, ranges, makeLiteralTokens(text, profile, ranges)) : [];
+  const outside = node => tags.has(node.open.name);
+  const inline = markInlineBlocks(text, roots, anchors, outside);
+  const firstTag = roots.find(node => !node.inline && outside(node))?.open.start ?? Infinity;
+  const { first: literal, inline: inlineLiteral } = literalBoundary(text, from, profile, ranges, anchors, roots);
+  const index = Math.min(firstTag, literal);
+  const first = inline ? confirmedFooterStart(text, profile, roots, anchors, index, literal) : index;
+  return { inline: inline || inlineLiteral, external: Number.isFinite(first) ? includeBoundarySeparator(text, { index: first }) : null };
+}
+
+function confirmedFooterStart(text, profile, roots, anchors, first, literal) {
+  // Existing profiles may place captions between *distinct identified*
+  // footer slots. A full set of titled folds or paired literal blocks can
+  // prove that order. A watermark or a generic details tag cannot.
+  const blocks = profile.blocks || [];
+  const limit = anchors.bodyClose?.start ?? anchors.timeEnd?.start ?? text.length;
+  if (first >= limit || blocks.length < 2 || blocks.some(b => !b.titleTag && tagNameOf(b.open))) return first;
+  const targets = roots.filter(node => node.open.start < limit).slice(-blocks.length);
+  const last = targets.at(-1);
+  if (targets.length !== blocks.length || !last.close || last.close.end > limit) return first;
+  if (last.open.start !== first && !(literal < limit && last.close.end <= literal &&
+      !text.slice(last.close.end, literal).trim())) return first;
+  const ids = new Set(targets.map(node => {
+    if (!node.close) return null;
+    if (node.open.name.startsWith('#')) return node.open.name.slice(1);
+    const children = node.children.map(child => ({ tagName: child.open.name,
+      openEnd: child.open.end, closeStart: child.close?.start }));
+    return classifyBlock(text, { kind: 'html', tagName: node.open.name, children }, profile).identity?.id;
+  }));
+  return blocks.every(block => ids.has(block.id)) ? targets[0].open.start : first;
 }
 
 function includeBoundarySeparator(text, marker) {
@@ -260,18 +311,35 @@ export function repairProfileBodyBoundary(content, profile, options = {}) {
   const bodyClose = bodyCloses[0] || null;
   const bodyBodyStart = bodyStart.index + bodyStart[0].length;
   const layoutBounds = options.layoutBounds;
-  const boundary = layoutBounds ? layoutBounds.external : findExternalBoundary(source, bodyBodyStart, profile, structuralRanges);
+  // Time markers can themselves be HTML comments. Ignore embedded examples.
+  const { starts, ends } = findTimeMarkers(source, profile, protectedRanges, markerCommentRanges);
+  if (profile.time?.mode !== 'none' && !starts.length && !ends.length) return base;
+  const anchors = { bodyClose: span(bodyClose), timeEnd: span(ends[0]) };
+  // In a tag-only legacy profile, prose immediately before a complete end
+  // pair rules out a swallowed footer. Avoid building a second tree on long
+  // replies when all trailing content is already outside the pair.
+  if (!layoutBounds && bodyClose && starts.length === 1 && ends.length === 1 &&
+      starts[0].index >= bodyBodyStart && anchors.timeEnd.end <= bodyClose.index &&
+      (profile.auxiliaries || []).every(tagNameOf) && (profile.blocks || []).every(b => tagNameOf(b.open)) &&
+      !source.slice(anchors.timeEnd.end, bodyClose.index).trim() &&
+      /^\s*(?:<|$)/u.test(source.slice(anchors.bodyClose.end))) {
+    const prose = source.slice(starts[0].index + starts[0][0].length, anchors.timeEnd.start).trimEnd();
+    if (prose && !/[>\-]$/.test(prose)) return base;
+  }
+  const bounds = layoutBounds ?? legacyBounds(source, bodyBodyStart, profile, structuralRanges, anchors);
+  const boundary = bounds.external;
+  if (bounds.inline && !boundary && !bodyClose && !ends.length) return base;
   const minimumEnd = Math.max(bodyBodyStart, layoutBounds?.lastInside ?? 0);
   let regionEnd = boundary ? boundary.index : source.length;
   // The existing close anchors the external tail when it already follows
   // every configured inside group.
-  if (layoutBounds && bodyClose && bodyClose.index >= minimumEnd &&
+  if ((layoutBounds || bounds.inline) && bodyClose && bodyClose.index >= minimumEnd &&
       bodyClose.index + bodyClose[0].length <= regionEnd) {
     regionEnd = bodyClose.index + bodyClose[0].length;
   } else if (layoutBounds && bodyClose && !boundary && minimumEnd > bodyClose.index) {
     regionEnd = minimumEnd;
-  } else if (layoutBounds && !bodyClose && !boundary && layoutBounds.timeEnd?.start >= minimumEnd) {
-    regionEnd = layoutBounds.timeEnd.end;
+  } else if ((layoutBounds || bounds.inline) && !bodyClose && !boundary && anchors.timeEnd?.start >= minimumEnd) {
+    regionEnd = anchors.timeEnd.end;
   }
   if (layoutBounds && regionEnd < minimumEnd) return base;
 
@@ -294,12 +362,6 @@ export function repairProfileBodyBoundary(content, profile, options = {}) {
     return base;
   }
 
-  // SDC/custom time modes discover markers even when the marker is itself an
-  // HTML comment. Comment examples are excluded unless the whole comment is
-  // exactly the configured marker.
-  const markers = findTimeMarkers(source, profile, protectedRanges, markerCommentRanges);
-  const { starts, ends } = markers;
-  if (!starts.length && !ends.length) return base;
   if (starts.length > 1 || ends.length > 1) {
     base.warnings.push('检测到重复的时间开始/结束标记，边界不明确；已保留原文。');
     return base;
@@ -332,7 +394,8 @@ export function repairProfileBodyBoundary(content, profile, options = {}) {
   // With no configured auxiliary marker, the body close itself ends the body.
   // Unknown content after it is external; do not extend the body to EOF just
   // because there is no known external marker.
-  const alreadyCorrect = alreadyCorrectPair && (boundary && !layoutBounds ? /^\s*$/.test(closeToBoundary) : true);
+  const alreadyCorrect = alreadyCorrectPair && (!boundary || layoutBounds || bounds.inline ||
+    !closeToBoundary.trim() || /<[/!\p{L}]/u.test(closeToBoundary));
   if (alreadyCorrect) return base;
 
   let endText = end ? end[0] : null;
@@ -705,6 +768,8 @@ export function repairProfileTrailingBlocks(content, profile, options = {}) {
   return base;
 }
 
+const span = match => match && { start: match.index, end: match.index + match[0].length };
+
 function readLayoutAnchors(source, profile) {
   const protectedRanges = findProtectedRanges(source);
   const comments = findHtmlCommentRanges(source, protectedRanges);
@@ -712,7 +777,6 @@ function readLayoutAnchors(source, profile) {
   const opens = findDelimiterMatches(source, profile.body.open, ranges);
   const closes = findDelimiterMatches(source, profile.body.close, ranges, { open: false });
   const { starts, ends } = findTimeMarkers(source, profile, protectedRanges, comments);
-  const span = match => match && { start: match.index, end: match.index + match[0].length };
   return {
     ranges,
     exclude: [...opens, ...closes, ...starts, ...ends].map(span),
@@ -725,24 +789,20 @@ function readLayoutAnchors(source, profile) {
 }
 
 function layoutBounds(source, profile, state) {
-  let firstOutside = Infinity;
+  const literal = literalBoundary(source, state.floor, profile, state.anchors.ranges, state.anchors, state.roots);
+  let firstOutside = literal.first;
+  const auxiliary = new Set(profile.auxiliaries.map(tagNameOf).filter(Boolean));
   let lastInside = state.floor;
   for (const node of state.roots) {
     if (node.zone === 'inside') lastInside = Math.max(lastInside, node.close?.end ?? node.limit);
-    if (node.zone === 'outside') firstOutside = Math.min(firstOutside, node.open.start);
-  }
-  for (const marker of profile.auxiliaries) {
-    for (const match of findDelimiterMatches(source, marker, state.anchors.ranges)) {
-      if (match.index < state.floor) continue;
-      const belongsToGroup = state.roots.some(node => match.index < (node.close?.end ?? node.limit) &&
-        (match.index > node.open.start || (match.index === node.open.start && node.zone === 'inside')));
-      if (!belongsToGroup) firstOutside = Math.min(firstOutside, match.index);
+    else if (!node.inline && (node.zone === 'outside' || auxiliary.has(node.open.name))) {
+      firstOutside = Math.min(firstOutside, node.open.start);
     }
   }
   return {
     external: Number.isFinite(firstOutside) ? includeBoundarySeparator(source, { index: firstOutside }) : null,
     lastInside,
-    timeEnd: state.anchors.timeEnd,
+    inline: state.inline || literal.inline,
   };
 }
 
@@ -777,7 +837,6 @@ function repairExampleBoundary(source, profile, state, options) {
     const shift = working.length - source.length;
     if (bounds.external) bounds.external.index += shift;
     bounds.lastInside += shift;
-    if (timeEnd) bounds.timeEnd = { start: timeEnd.start + shift, end: timeEnd.end + shift };
   }
   if (!timeStart && !timeEnd) profile = { ...profile, time: { mode: 'none' } };
   const result = repairProfileBodyBoundary(working, profile, { ...options, layoutBounds: bounds });
@@ -882,6 +941,7 @@ export function repairWithProfile(content, profile, options = {}) {
     const parsed = parseTagLayout(profile.layout, profile.foldKeys);
     if (parsed.ok && parsed.layout) {
       parsed.layout.ignored = new Set(profile.reasoning?.blocks ?? []);
+      parsed.layout.auxiliaryTags = new Set(profile.auxiliaries.map(tagNameOf).filter(Boolean));
       return repairWithTagLayout(source, profile, parsed.layout, options);
     }
   }

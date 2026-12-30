@@ -51,11 +51,11 @@ test('each setting has a unique id and the in-panel release notes contain just t
     for (const referenced of value.split(' ')) assert.ok(ids.includes(referenced), referenced);
   }
   const releases = template.split('id="rl-release-notes"')[1].split('</details>')[0];
-  assert.deepEqual([...releases.matchAll(/<h4>([.\d]+)<\/h4>/g)].map(match => match[1]), ['2.2.0','2.1.9']);
+  assert.deepEqual([...releases.matchAll(/<h4>([.\d]+)<\/h4>/g)].map(match => match[1]), ['2.2.1','2.2.0']);
   assert.match(releases, /先点「绑定当前聊天」.*解除绑定.*默认/);
   assert.match(releases, /三个开关随档案切换.*沿用/);
-  assert.match(releases, /流式回复.*推理栏.*空行隔开/);
-  assert.match(releases, /中途停止.*当前候选页/);
+  assert.match(releases, /版权水印.*SDC 结束时间.*修复预览/);
+  assert.match(releases, /折叠块.*自定义标签.*页脚排序/);
 });
 
 test('settings and preview stay above the transparent host toolbar and its drawer', () => {

@@ -26,10 +26,12 @@ function tagId(attributes) {
 
 function scanTags(source, ranges) {
   const tokens = [];
+  let range = 0;
   for (const match of source.matchAll(REPLY_TAG_RE)) {
     const [text, slash, rawName, attributes] = match;
     const name = rawName.toLowerCase();
-    if (VOID_TAGS.has(name) || isIndexProtected(ranges, match.index)) continue;
+    while (range < ranges.length && ranges[range].end <= match.index) range++;
+    if (VOID_TAGS.has(name) || ranges[range]?.start <= match.index) continue;
     if (slash ? attributes.trim() : /\/\s*$/.test(attributes)) continue;
     tokens.push({
       name,
@@ -551,6 +553,45 @@ export function savedFoldPreviews(profile, detected) {
   return folds;
 }
 
+// Only a contiguous suffix of complete outer blocks can shorten the body.
+// Text after a block proves that its opening tag alone is not a boundary.
+// Examine each gap once, allowing a misplaced end marker and separator lines.
+export function markInlineBlocks(source, roots, { bodyClose, timeEnd }, isOutside) {
+  const limit = bodyClose?.start ?? timeEnd?.start ?? source.length;
+  let cursor = limit;
+  let inline = false;
+  let suffix = true;
+  const separator = text => !text.trim() || text.split(/\r?\n/).every(line => /^\s*(?:-{3,})?\s*$/.test(line));
+  for (let i = roots.length - 1; i >= 0; i--) {
+    const node = roots[i];
+    if (node.open.start >= limit || !isOutside(node)) continue;
+    const end = node.close?.end;
+    if (suffix && end <= cursor) {
+      const gap = timeEnd && end <= timeEnd.start && timeEnd.end <= cursor
+        ? source.slice(end, timeEnd.start) + source.slice(timeEnd.end, cursor)
+        : source.slice(end, cursor);
+      if (separator(gap)) {
+        cursor = node.open.start;
+        continue;
+      }
+    }
+    suffix = false;
+    inline = node.inline = true;
+  }
+  return inline;
+}
+
+export function bodyRoots(source, from, ranges, literals) {
+  const tokens = scanTags(source, ranges).filter(token => token.start >= from);
+  if (literals.length) {
+    for (const { start, end, type, blockId } of literals) {
+      if (start >= from) tokens.push({ start, end, closing: type === 'close', name: '#' + blockId });
+    }
+    tokens.sort((a, b) => a.start - b.start || b.end - a.end);
+  }
+  return readTagTree(tokens, source.length).roots;
+}
+
 function inspect(source, layout, readAnchors) {
   const anchors = readAnchors(source);
   const ranges = mergeRanges([...anchors.ranges, ...anchors.exclude]);
@@ -602,7 +643,24 @@ function inspect(source, layout, readAnchors) {
     }
   };
   assign(roots, rules);
-  return { ...tree, roots, rules, floor, inside, anchors, ranges, ambiguousBoundary, sharedFolds };
+  const inline = !!(anchors.bodyOpen || boundary) && markInlineBlocks(source, roots, anchors, node =>
+    node.zone === 'outside' || (!node.rule && layout.auxiliaryTags?.has(node.open.name)));
+  // An inline occurrence must not occupy a footer slot, even temporarily
+  // during cross-boundary sorting. This also protects an unclosed inline tag.
+  if (inline) {
+    // An explicitly misplaced inside group can still exchange slots with
+    // a unique outside group. Reinspect the result before moving the end.
+    const displaced = boundary && roots.some(node => node.zone === 'inside' && node.open.start >= boundary.end && node.close);
+    const candidates = displaced ? roots.filter(node => node.inline && node.rule && node.close) : [];
+    const swap = candidates.length === 1 && roots.filter(node => node.rule === candidates[0].rule).length === 1
+      ? candidates[0] : null;
+    for (const node of tree.nodes) {
+      if (node === swap) continue;
+      if (node.parent?.inline) node.inline = true;
+      if (node.inline) node.rule = node.zone = null;
+    }
+  }
+  return { ...tree, roots, rules, floor, inside, anchors, ranges, ambiguousBoundary, sharedFolds, inline };
 }
 
 function startOfRecognizedChildren(siblings, token, rule, floor) {
