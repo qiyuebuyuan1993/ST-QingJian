@@ -66,6 +66,7 @@ export class StructureProfileUI {
     this.currentDraft = null;
     this.currentDraftId = '';
     this.drafts = new Map();
+    this.draftFlags = new Map();
     this.draftFolds = new WeakMap();
     this.dirty = false;
     this.getSettings = () => ({});
@@ -77,6 +78,8 @@ export class StructureProfileUI {
     if (!editor || this.initialized) return;
     this.initialized = true;
     this.getSettings = options.getSettings || this.getSettings;
+    this.getBinding = options.getBinding;
+    field('bind').addEventListener('click', () => options.toggleBinding(this.binding));
     this.persistProfiles = options.persistProfiles || this.persistProfiles;
     this.readReply = options.readReply;
     this.order = createLayoutOrder(field('order-list'), field('layout'), field('order-status'), field('order-hint'));
@@ -148,13 +151,25 @@ export class StructureProfileUI {
     const active = this.profiles.find(item => item.id === this.activeProfileId);
     const saved = this.profiles.some(item => item.id === this.currentDraftId);
     const name = profileLabel(active);
-    field('state').textContent = this.dirty
-      ? '草稿未保存。修复仍使用「' + name + '」的已保存内容。'
-      : '';
-    field('remove').disabled = !saved || this.profiles.length <= 1;
+    const binding = this.binding = this.getBinding?.() || {};
+    const defaultName = profileLabel(this.profiles.find(item => item.id === binding.defaultId));
+    const status = !binding.open ? '当前未打开聊天，使用默认：' + name
+      : !binding.available ? '当前酒馆不支持聊天绑定，使用默认：' + name
+      : binding.stale ? '原绑定档案已删除，已回退默认：' + name
+      : binding.bound ? '当前聊天已绑定：' + name + '（默认：' + defaultName + '）'
+      : '当前聊天未绑定，跟随默认：' + name;
+    field('state').textContent = status + (this.dirty ? ' · 有未保存草稿' : '');
+    field('features').textContent = '以下三项随当前生效档案保存与切换（当前：' + name + '）';
+    const button = field('bind');
+    button.hidden = !binding.available;
+    button.textContent = binding.bound ? '解除绑定' : '绑定当前聊天';
+    button.title = this.dirty ? '请先保存草稿' : '';
+    button.disabled = this.dirty || binding.busy;
+    field('select').disabled = !!binding.busy;
+    field('remove').disabled = binding.busy || !saved || this.profiles.length <= 1;
     field('remove').title = !saved ? '新档案请点放弃草稿' : this.profiles.length <= 1 ? '至少保留一个档案' : '';
     field('discard').disabled = !this.dirty;
-    field('save').disabled = !this.dirty;
+    field('save').disabled = binding.busy || !this.dirty;
   }
 
   rememberDraft() {
@@ -164,9 +179,13 @@ export class StructureProfileUI {
     this.drafts.set(this.currentDraftId, this.currentDraft);
   }
 
-  refreshFromSettings({ preserveDraft = true } = {}) {
+  refreshFromSettings({ preserveDraft = true, chatChanged = false } = {}) {
     if (!preserveDraft) {
       this.drafts.clear();
+      this.draftFlags.clear();
+      this.dirty = false;
+    } else if (chatChanged) {
+      this.rememberDraft();
       this.dirty = false;
     }
     const collection = readStructureProfiles(this.getSettings());
@@ -449,7 +468,7 @@ export class StructureProfileUI {
     if (!id || id === this.currentDraftId) return;
     this.rememberDraft();
     const saved = this.profiles.some(item => item.id === id);
-    if (saved && id !== this.activeProfileId && !await this.persist(this.profiles, id)) {
+    if (saved && id !== this.activeProfileId && !await this.persist(this.profiles, id, true)) {
       this.renderSelect();
       return;
     }
@@ -457,15 +476,16 @@ export class StructureProfileUI {
     if (this.dirty) document.getElementById('rl-tab-order')?.click();
   }
 
-  async persist(profiles, activeId) {
-    const result = await this.persistProfiles(profiles, activeId);
+  async persist(profiles, activeId, selecting = false) {
+    const result = await this.persistProfiles(profiles, activeId, this.binding, this.draftFlags.get(activeId), selecting);
+    if (result?.switched) return false;
     if (!result?.ok) {
       document.getElementById('rl-tab-order')?.click();
       this.setMessage(result?.warnings?.join(' ') || '没有保存成功，草稿已保留。', true);
       return false;
     }
     this.profiles = profiles;
-    this.activeProfileId = activeId;
+    this.activeProfileId = result.activeId || activeId;
     return true;
   }
 
@@ -476,6 +496,9 @@ export class StructureProfileUI {
     let name = base;
     for (let n = 2; taken.has(name); n++) name = base + ' ' + n;
     const id = nowId();
+    const settings = this.getSettings();
+    const source = copy ? this.currentDraftId : this.activeProfileId;
+    this.draftFlags.set(id, this.draftFlags.get(source) || settings.profileFeatures?.[source]);
     const next = copy ? { ...this.currentDraft, id, name, builtin: false } : createBlankProfile({ id, name });
     if (copy) this.draftFolds.set(next, this.order.folds);
     this.drafts.set(id, next);
@@ -492,7 +515,7 @@ export class StructureProfileUI {
     const fallback = next.find(item => item.id === LEGACY_PROFILE_ID) || next[0];
     if (!await this.persist(next, fallback.id)) return;
     this.drafts.delete(profile.id);
-    this.openDraft(fallback.id);
+    this.openDraft(this.activeProfileId);
     this.setMessage('档案已删除。');
   }
 
@@ -566,6 +589,7 @@ export class StructureProfileUI {
     next.set(draft.id, checked.profile);
     if (!await this.persist([...next.values()], draft.id)) return;
     this.drafts.delete(draft.id);
+    this.draftFlags.delete(draft.id);
     this.openDraft(draft.id);
     const enableOrder = checked.profile.layout && !document.getElementById('rl-repair-details-order')?.checked;
     this.setMessage('已保存并使用「' + profileLabel(checked.profile) + '」。' +
@@ -574,6 +598,7 @@ export class StructureProfileUI {
 
   discardDraft() {
     this.drafts.delete(this.currentDraftId);
+    this.draftFlags.delete(this.currentDraftId);
     this.dirty = false;
     this.openDraft(this.activeProfileId);
     this.setMessage('已放弃这份草稿。');

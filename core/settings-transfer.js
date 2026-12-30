@@ -1,5 +1,6 @@
 // 结构清理/历法设置的导入导出（纯函数，无 DOM/网络/宿主依赖）。
 // 导入采用“全有或全无”：任何非法字段都返回错误，调用方不得覆盖之前的有效设置。
+import { profileFlags, syncProfileFeatures } from './profile-binding.js';
 import {
   DEFAULT_ADVANCE_MINUTES,
   MAX_ADVANCE_MINUTES,
@@ -228,6 +229,13 @@ export function createStructureSettingsExport(input = {}) {
   );
   validateKeywordPair(detailsMonologueKeyword, detailsChoicesKeyword);
   const profileFields = profileFieldsForExport(input);
+  if (input.profileFeatures) {
+    profileFields.profileFeatures = input.profileFeatures;
+    syncProfileFeatures(profileFields, { initial: input });
+    // Keep legal profile ids such as "constructor" in values, never in JSON keys.
+    profileFields.profileFeatures = Object.entries(profileFields.profileFeatures)
+      .map(([id, switches]) => ({ id, ...switches }));
+  }
   const backup = readLegacyRulesBackup(input)
     || archiveLegacyRules(input).fields[LEGACY_RULES_BACKUP_KEY]
     || null;
@@ -236,9 +244,7 @@ export function createStructureSettingsExport(input = {}) {
     version: STRUCTURE_SETTINGS_VERSION,
     ...profileFields,
     ...(backup ? { legacyRulesBackup: backup } : {}),
-    removeLeakedReasoning: input.removeLeakedReasoning === true,
-    repairSdcBoundary: input.repairSdcBoundary === true,
-    repairDetailsOrder: input.repairDetailsOrder === true,
+    ...profileFlags(profileFields.profileFeatures ? profileFields : input),
     detailsMonologueKeyword,
     detailsChoicesKeyword,
     sdcCalendarSource: source,
@@ -285,6 +291,7 @@ export function importStructureSettingsText(text, previous = {}) {
         settings: {
           structureProfilesVersion: previousProfiles.version,
           structureProfiles: normalizedPreviousProfiles,
+          ...(previousFeatures.profileFeatures ? { profileFeatures: previousFeatures.profileFeatures } : {}),
           structureProfileId: normalizedPreviousProfiles.some(profile => profile.id === previousProfiles.activeProfileId)
             ? previousProfiles.activeProfileId
             : (normalizedPreviousProfiles[0]?.id || LEGACY_PROFILE_ID),
@@ -364,6 +371,21 @@ export function importStructureSettingsText(text, previous = {}) {
       detailsChoicesKeyword,
     });
     const backupFields = importedLegacyRulesFields(previousFeatures, parsed);
+    const flags = profileFlags(previousValid);
+    for (const key of Object.keys(flags)) flags[key] = parsed[key] ?? flags[key];
+    if (Object.hasOwn(parsed, 'profileFeatures')) {
+      if (!Array.isArray(parsed.profileFeatures) || parsed.profileFeatures.length !== profileFields.structureProfiles.length ||
+          parsed.profileFeatures.some(item => typeof item?.id !== 'string')) {
+        throw new Error('档案开关与档案列表不匹配');
+      }
+      profileFields.profileFeatures = Object.fromEntries(parsed.profileFeatures.map(item => [item.id, item]));
+      syncProfileFeatures(profileFields, { strict: true });
+    } else if (previousFeatures.profileFeatures || parsed.structureProfiles) {
+      if (!parsed.structureProfiles) {
+        profileFields.profileFeatures = { ...previousFeatures.profileFeatures, [profileFields.structureProfileId]: flags };
+      }
+      syncProfileFeatures(profileFields, { initial: flags });
+    }
 
     return {
       ok: true,
@@ -371,15 +393,8 @@ export function importStructureSettingsText(text, previous = {}) {
         ...profileFields,
         [STRUCTURE_PROFILES_MIGRATION_KEY]: STRUCTURE_PROFILES_MIGRATION_VERSION,
         ...backupFields,
-        removeLeakedReasoning: typeof parsed.removeLeakedReasoning === 'boolean'
-          ? parsed.removeLeakedReasoning
-          : previousValid.removeLeakedReasoning,
-        repairSdcBoundary: typeof parsed.repairSdcBoundary === 'boolean'
-          ? parsed.repairSdcBoundary
-          : previousValid.repairSdcBoundary,
-        repairDetailsOrder: typeof parsed.repairDetailsOrder === 'boolean'
-          ? parsed.repairDetailsOrder
-          : previousValid.repairDetailsOrder,
+        ...flags,
+        ...profileFields.profileFeatures?.[profileFields.structureProfileId],
         detailsMonologueKeyword,
         detailsChoicesKeyword,
         sdcCalendarSource: source,

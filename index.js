@@ -1,4 +1,4 @@
-// 清笺 · 回复整理 2.1.9 — based on Response Linter by shin/il1umi.
+// 清笺 · 回复整理 2.2.0 — based on Response Linter by shin/il1umi.
 // Modified by qiyuebuyuan1993 on 2026-12-18. See README.md and LICENSE.
 // Only the three structure-repair features, editable reply-structure profiles,
 // calendar awareness, Quick Reply/wand/drawer entry points and manual/auto
@@ -7,6 +7,8 @@
 import { getFreshContext, hasValidSwipe, isStreamingContext, latestAIEntry, messageContent } from './core/host-context.js';
 import { describeCalendar } from './core/calendar-engine.js';
 import { defaultSettings, restoreSettings } from './core/settings-bootstrap.js';
+import { BINDING_KEY, chatBinding, effectiveSettings, saveBinding, setProfileFlags, syncProfileFeatures } from './core/profile-binding.js';
+import { withMessageWriteLease } from './core/message-write-lease.js';
 import {
   createStructureSettingsExport,
   importStructureSettingsText,
@@ -94,6 +96,26 @@ function getCurrentSettingsObject() {
 }
 
 let backendController = null;
+let bindingBusy = false;
+let chatRevision = 0;
+const getEffectiveSettings = () => effectiveSettings(getCurrentSettingsObject());
+function getBinding() {
+  const settings = getCurrentSettingsObject();
+  const binding = chatBinding(settings);
+  return { ...binding, stale: binding.stale || (!binding.bound && staleMetadata.has(binding.metadata)),
+    defaultId: settings.structureProfileId, busy: bindingBusy, chatRevision };
+}
+
+// A removed profile can still be referenced by another chat. Clear only our
+// orphaned key in memory and let the next host save persist that change.
+const staleMetadata = new WeakSet();
+function clearMissingBinding(settings) {
+  const binding = chatBinding(settings);
+  if (binding.stale && !bindingBusy) {
+    delete binding.metadata[BINDING_KEY];
+    staleMetadata.add(binding.metadata);
+  }
+}
 
 function showSettingsToast(kind, message, options = {}) {
   try {
@@ -102,11 +124,15 @@ function showSettingsToast(kind, message, options = {}) {
   } catch {}
 }
 
-function renderFeatureSettings(settings) {
-  const features = readFeatureSettings(settings);
+function renderProfileFlags(features) {
   $('#rl-remove-leaked-reasoning').prop('checked', features.removeLeakedReasoning);
   $('#rl-repair-sdc-boundary').prop('checked', features.repairSdcBoundary);
   $('#rl-repair-details-order').prop('checked', features.repairDetailsOrder);
+}
+
+function renderFeatureSettings(settings) {
+  const features = readFeatureSettings(settings);
+  renderProfileFlags(features);
   $('#rl-sdc-calendar-source').val(features.sdcCalendarSource);
   $('#rl-sdc-advance-minutes').val(features.sdcAdvanceMinutes);
   const value = customJsonForTextarea(features.sdcCustomCalendarJson);
@@ -131,6 +157,12 @@ function saveSettings() {
   }
   const settings = root[extensionName] || defaultSettings();
   root[extensionName] = settings;
+  const binding = chatBinding(settings, ctx);
+  if (structureProfileUI.binding?.id !== binding.id || bindingBusy) {
+    renderProfileFlags(getEffectiveSettings());
+    showSettingsToast('warning', '档案正在切换，请稍后重试。');
+    return;
+  }
 
   settings.enabled = $('#rl-enabled').prop('checked') === true;
   settings.autoFix = $('#rl-auto-fix').prop('checked') === true;
@@ -145,7 +177,9 @@ function saveSettings() {
     sdcCustomCalendarJson: $('#rl-sdc-custom-calendar').val() || '',
     sdcAdvanceMinutes: $('#rl-sdc-advance-minutes').val(),
   });
-  Object.assign(settings, merged.fields);
+  const { removeLeakedReasoning, repairSdcBoundary, repairDetailsOrder, ...globalFields } = merged.fields;
+  Object.assign(settings, globalFields);
+  setProfileFlags(settings, binding.id, { removeLeakedReasoning, repairSdcBoundary, repairDetailsOrder });
 
   // Legacy rules are archived once and then removed from active settings.
   // Saving can never write a `rules` array even if one was injected elsewhere.
@@ -260,21 +294,90 @@ let qrAutoAttempts = 0;
 let qrAutoStopped = false;
 let qrCollisionNotified = false;
 
-function persistStructureProfiles(profiles, activeProfileId) {
+function refreshActiveProfile(chatChanged = false) {
+  const settings = getCurrentSettingsObject();
+  if (chatChanged) clearMissingBinding(settings);
+  backendController?.updateSettings(settings);
+  if (mainPanel?.isOpen()) {
+    renderProfileFlags(effectiveSettings(settings));
+    structureProfileUI.refreshFromSettings({ chatChanged });
+  } else if (chatChanged) {
+    structureProfileUI.rememberDraft();
+    structureProfileUI.dirty = false;
+  }
+  UIState?.updateStatistics();
+  UIState?.updateStatusIndicator();
+}
+
+async function writeBinding(settings, expected, id) {
+  const ctx = __getCtx();
+  if (bindingBusy || !Array.isArray(ctx?.chat)) throw new Error('请等聊天加载完成再试。');
+  bindingBusy = true;
+  structureProfileUI.refreshState();
+  try {
+    await withMessageWriteLease(ctx.chat, () => {
+      if (chatRevision !== expected.chatRevision || ctx.chat !== __getCtx()?.chat) throw new Error('聊天已切换。');
+      if (isStreamingContext(__getCtx())) throw new Error('请等生成结束后再切换绑定。');
+      return saveBinding(settings, expected, id);
+    });
+  } finally {
+    bindingBusy = false;
+    structureProfileUI.refreshState();
+  }
+}
+
+async function toggleBinding(binding) {
+  if (!binding.available || bindingBusy || structureProfileUI.dirty) return;
+  try {
+    await writeBinding(getCurrentSettingsObject(), binding, binding.bound ? null : binding.id);
+    staleMetadata.delete(binding.metadata);
+  } catch (error) {
+    showSettingsToast('warning', escapeHtml(error.message));
+    return;
+  }
+  if (binding.chatRevision === chatRevision) refreshActiveProfile();
+}
+
+async function persistStructureProfiles(profiles, activeProfileId, binding, initial, selecting) {
   if (!hasSettingsNamespace()) return { ok: false, warnings: ['酒馆仍在加载设置。草稿已保留，请稍后再保存。'] };
   const settings = getCurrentSettingsObject();
-  const merged = mergeStructureProfiles(settings, {
+  const current = getBinding();
+  if (bindingBusy || current.chatRevision !== binding.chatRevision || current.id !== binding.id ||
+      current.bound !== binding.bound || current.chatId !== binding.chatId) {
+    return { ok: false, warnings: ['聊天或档案已切换，请重新选择。'] };
+  }
+  const removing = profiles.length < settings.structureProfiles.length;
+  const selectionOnly = binding.bound && selecting;
+  const keepDefault = (binding.bound || removing) && profiles.some(p => p.id === settings.structureProfileId);
+  const merged = selectionOnly ? { warnings: [], fields: {} } : mergeStructureProfiles(settings, {
     structureProfiles: profiles,
-    structureProfileId: activeProfileId,
+    structureProfileId: keepDefault ? settings.structureProfileId : activeProfileId,
   });
   if (merged.rejected) return { ok: false, warnings: merged.warnings };
-  Object.assign(settings, merged.fields);
+  const next = { ...settings, ...merged.fields };
+  if (!selectionOnly) syncProfileFeatures(next, { initial: initial || getEffectiveSettings() });
   try {
-    saveSettings();
+    if (binding.bound && (removing ? !Object.hasOwn(next.profileFeatures, binding.id) : activeProfileId !== binding.id)) {
+      await writeBinding(next, binding, removing ? null : activeProfileId);
+    }
+    if (!selectionOnly) {
+      Object.assign(settings, merged.fields, { profileFeatures: next.profileFeatures }, next.profileFeatures[next.structureProfileId]);
+      persistPreferences(settings);
+    }
+    if (binding.chatRevision !== chatRevision) {
+      if (!selectionOnly) refreshActiveProfile();
+      return { switched: true };
+    }
+    backendController.updateSettings(settings);
+    renderProfileFlags(getEffectiveSettings());
+    UIState.updateStatistics();
+    UIState.updateStatusIndicator();
   } catch (error) {
+    if (binding.chatRevision !== chatRevision) return { switched: true };
+    showSettingsToast('warning', escapeHtml(error.message));
     return { ok: false, warnings: [`结构档案保存失败：${error.message}`] };
   }
-  return { ok: true, warnings: merged.warnings };
+  return { ok: true, activeId: getBinding().id, warnings: merged.warnings };
 }
 
 function downloadJson(filename, payload) {
@@ -337,6 +440,7 @@ function importConfigFile() {
       reader.onload = e => {
         try {
           const currentSettings = getCurrentSettingsObject();
+          if (bindingBusy) throw new Error('请等聊天绑定保存完成后再导入。');
           const imported = importStructureSettingsText(e.target.result, currentSettings);
           if (!imported.ok) throw new Error(imported.error);
           if (!hasSettingsNamespace()) throw new Error('酒馆仍在加载设置，请稍后重试。');
@@ -345,10 +449,11 @@ function importConfigFile() {
             : '导入会替换当前方案和历法。继续导入吗？')) return;
           const next = imported.settings;
           Object.assign(currentSettings, next);
+          clearMissingBinding(currentSettings);
           // Explicit import replaces stale editor drafts and never activates
           // imported legacy rules (none are present in imported.settings).
           stripActiveLegacyRules(currentSettings);
-          renderFeatureSettings(currentSettings);
+          renderFeatureSettings(getEffectiveSettings());
           structureProfileUI.refreshFromSettings({ preserveDraft: false });
           saveSettings();
           showSettingsToast('success', '回复修复方案已导入；旧版规则只留档，不会执行。');
@@ -545,6 +650,7 @@ async function restoreQuickReplyButton() {
 
 // ===== panel / launchers =====
 function onPanelOpen() {
+  renderProfileFlags(getEffectiveSettings());
   try { structureProfileUI.onPanelOpen(); } catch {}
   try { refreshCalendarStatus(); } catch {}
   try { refreshQuickReplyStatus(); } catch {}
@@ -559,9 +665,10 @@ function setupLaunchers(settingsHtml, setupDiagnosticsUI) {
     onOrderOpen: () => structureProfileUI.onOrderOpen(),
     onQrRestore: () => { void restoreQuickReplyButton(); },
   });
-  setupDiagnosticsUI(getCurrentSettingsObject);
+  setupDiagnosticsUI(getEffectiveSettings);
   structureProfileUI.initialize({
-    getSettings: getCurrentSettingsObject,
+    getSettings: getEffectiveSettings,
+    getBinding, toggleBinding,
     persistProfiles: persistStructureProfiles,
     readReply() {
       const ctx = getFreshContext();
@@ -599,12 +706,13 @@ function loadSettings(root) {
   const { settings, changed } = restoreSettings(root[extensionName], __getCtx()?.accountStorage);
   root[extensionName] = settings;
   if (window.extension_settings) window.extension_settings[extensionName] = settings;
+  clearMissingBinding(settings);
 
   applyPanelTheme(settings.panelTheme);
   $('#rl-enabled').prop('checked', settings.enabled === true);
   $('#rl-auto-fix').prop('checked', settings.autoFix === true);
   $('#rl-default-auto-fix-action').val(settings.defaultAutoFixAction);
-  renderFeatureSettings(settings);
+  renderFeatureSettings(effectiveSettings(settings));
   try { structureProfileUI.refreshFromSettings(); } catch (error) {
     console.warn('[ST-QingJian] 档案界面刷新失败', error);
   }
@@ -636,7 +744,7 @@ async function showStructureConfirmation(detail) {
     'details-outside-content-order': '按档案排列标签块',
   };
   const strategyLabel = String(detail.strategy || '').split(' | ').map(name => strategyNames[name] || name).join('、') || '结构修复';
-  const settings = getCurrentSettingsObject();
+  const settings = getEffectiveSettings();
   const profile = settings.structureProfiles?.find?.(entry => entry?.id === settings.structureProfileId);
   const popup = openRepairPreview({
     before: String(detail.originalContent ?? ''),
@@ -851,7 +959,8 @@ async function initialize() {
       }
       if (et.CHAT_CHANGED && typeof es.on === 'function') {
         es.on(et.CHAT_CHANGED, () => {
-          try { UIState.updateStatistics(); UIState.updateStatusIndicator(); } catch {}
+          chatRevision++;
+          if (loadedSettings) refreshActiveProfile(true);
           try { refreshCalendarStatus(); } catch {}
           try { refreshQuickReplyStatus(); } catch {}
         });
@@ -875,9 +984,9 @@ async function initialize() {
     syncSettings();
     if (!loadedSettings) setTimeout(syncSettings, 5000);
 
-    window.ResponseLinter.version = '2.1.9';
+    window.ResponseLinter.version = '2.2.0';
     window.ResponseLinter.backendController = backendController;
-    console.info('[ST-QingJian] 2.1.9 初始化完成');
+    console.info('[ST-QingJian] 2.2.0 初始化完成');
   } catch (error) {
     console.error('[ST-QingJian] 扩展初始化失败:', error);
     showSettingsToast('error', '清笺加载失败');
@@ -887,6 +996,6 @@ async function initialize() {
 
 if (!window.STQingJian && !skipLegacy()) {
   window.STQingJian = {};
-  console.info('[ST-QingJian] 2.1.9 index loaded');
+  console.info('[ST-QingJian] 2.2.0 index loaded');
   jQuery(initialize);
 }

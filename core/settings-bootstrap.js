@@ -1,4 +1,5 @@
 import { FEATURE_DEFAULTS } from './feature-settings.js';
+import { syncProfileFeatures } from './profile-binding.js';
 import { defaultQuickReplyInstallState } from './quick-reply-installer.js';
 import { archiveLegacyRules, stripActiveLegacyRules } from './legacy-rules.js';
 import { migrateStructureProfileSettings } from './structure-profiles.js';
@@ -39,8 +40,9 @@ export function restoreSettings(stored, accountStorage) {
   const stripped = stripActiveLegacyRules(settings);
   const migration = migrateStructureProfileSettings(settings);
   Object.assign(settings, migration.fields);
+  const flagsChanged = syncProfileFeatures(settings, { profiles: migration.collection.profiles });
   const scopeMigrated = migrateWriteScope(settings);
   const invalidAction = !['apply', 'preview'].includes(settings.defaultAutoFixAction);
   if (invalidAction) settings.defaultAutoFixAction = 'preview';
-  return { settings, changed: settings !== stored || archive.archived || stripped || migration.migrated || scopeMigrated || invalidAction };
+  return { settings, changed: settings !== stored || archive.archived || stripped || migration.migrated || flagsChanged || scopeMigrated || invalidAction };
 }

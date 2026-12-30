@@ -2,13 +2,14 @@
 // Legacy rule lists, guides and statistics are intentionally absent.
 import { getFreshContext, isStreamingContext } from '../../core/host-context.js';
 import { hasEnabledFeature } from '../../core/repair-service.js';
+import { effectiveSettings } from '../../core/profile-binding.js';
 
 function getCurrentExtensionSettings() {
   try {
     const root = getFreshContext()?.extensionSettings || window.extension_settings;
-    return root?.['response-linter'] || {};
+    return effectiveSettings(root?.['response-linter'] || {});
   } catch {
-    return window.extension_settings?.['response-linter'] || {};
+    return effectiveSettings(window.extension_settings?.['response-linter'] || {});
   }
 }
 

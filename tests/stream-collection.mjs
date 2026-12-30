@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { messageModifier } from '../core/message-modifier.js';
 import { getMessageWriteCoordinator } from '../core/messageWriteCoordinator.js';
+import { BINDING_KEY, syncProfileFeatures, setProfileFlags } from '../core/profile-binding.js';
+import { createBlankProfile } from '../core/structure-profiles.js';
 
 globalThis.window = globalThis;
 globalThis.document = new EventTarget();
@@ -22,7 +24,7 @@ class Host extends EventEmitter {
   }
 }
 
-async function setup(t, { type = 'normal', render = trimLines, asyncFrame = true, initial = '' } = {}) {
+async function setup(t, { type = 'normal', render = trimLines, asyncFrame = true, initial = '', boundCleanup } = {}) {
   const events = new Host();
   const types = ('GENERATION_STARTED GENERATION_ENDED GENERATION_STOPPED STREAM_TOKEN_RECEIVED ' +
     'MESSAGE_RECEIVED MESSAGE_UPDATED MESSAGE_EDITED MESSAGE_SWIPED MESSAGE_SENT MESSAGE_DELETED ' +
@@ -40,6 +42,15 @@ async function setup(t, { type = 'normal', render = trimLines, asyncFrame = true
   const controller = new BackendController();
   const settings = { enabled: true, autoFix: true, defaultAutoFixAction: 'apply',
     removeLeakedReasoning: true, repairSdcBoundary: false, repairDetailsOrder: false };
+  if (boundCleanup !== undefined) {
+    settings.structureProfiles = ['default', 'bound'].map(id => createBlankProfile({ id, name: id }));
+    settings.structureProfileId = 'default';
+    settings.removeLeakedReasoning = !boundCleanup;
+    syncProfileFeatures(settings);
+    setProfileFlags(settings, 'bound', { removeLeakedReasoning: boundCleanup });
+    ctx.chatMetadata = { [BINDING_KEY]: 'bound' };
+    ctx.saveMetadata = () => assert.fail('streaming must never write chat bindings');
+  }
   controller.initialize(settings);
   t.after(() => {
     controller.cleanup();
@@ -84,6 +95,17 @@ async function setup(t, { type = 'normal', render = trimLines, asyncFrame = true
     assert.deepEqual(row.swipe_info[1].extra, row.extra);
   }
   return { ctx, controller, events, frame, end, check, row, saved, refreshed, stream };
+}
+
+for (const boundCleanup of [true, false]) {
+  test('stream collection follows the bound switch even when the default is opposite: ' + boundCleanup, async t => {
+    const { frame, end, check, controller } = await setup(t, { boundCleanup });
+    assert.equal(controller.isRunning, boundCleanup);
+    await frame(raw);
+    await end();
+    if (boundCleanup) check(trimLines(body));
+    else check(trimLines(raw), '原生');
+  });
 }
 
 for (const first of ['GENERATION_ENDED', 'MESSAGE_RECEIVED']) {

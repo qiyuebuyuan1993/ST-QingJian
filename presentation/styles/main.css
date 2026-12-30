@@ -338,7 +338,29 @@ body.rl-main-panel-open { overflow: hidden; }
 }
 #rl-main-panel .rl-active-profile label { flex: none; }
 #rl-main-panel .rl-active-profile select { margin: 0; flex: 1; font-size: 1em; }
-#rl-main-panel #rl-profile-state { margin-top: 8px; }
+#rl-main-panel .rl-chat-binding {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--rl-rule);
+}
+#rl-main-panel #rl-profile-state {
+  flex: 1 1 180px;
+  min-width: 0;
+  line-height: 1.4;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#rl-main-panel #rl-profile-features { overflow-wrap: anywhere; }
+#rl-main-panel #rl-profile-bind { white-space: nowrap; }
+@media (max-width: 420px) {
+  #rl-main-panel #rl-profile-state { flex-basis: 100%; }
+  #rl-main-panel #rl-profile-bind { min-height: 32px; padding: 8px 10px; }
+}
 #rl-main-panel .rl-switch, #rl-main-panel .rl-choice {
   display: flex;
   align-items: center;

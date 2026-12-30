@@ -4,6 +4,7 @@ import { fixCoordinator } from './fix-coordinator.js';
 import { messageHandler } from './message-handler.js';
 import { messageModifier } from './message-modifier.js';
 import { migrateWriteScope } from './settings-bootstrap.js';
+import { effectiveSettings } from './profile-binding.js';
 
 export class BackendController {
   isInitialized = false;
@@ -18,10 +19,11 @@ export class BackendController {
   }
 
   currentSettings() {
-    const fresh = getFreshContext()?.extensionSettings?.[this.extensionName];
+    const ctx = getFreshContext();
+    const fresh = ctx?.extensionSettings?.[this.extensionName];
     const current = { ...this.settings, ...fresh };
     migrateWriteScope(current);
-    return current;
+    return effectiveSettings(current, ctx);
   }
 
   get isRunning() { return messageHandler.isListening; }
@@ -30,8 +32,9 @@ export class BackendController {
     this.settings = { ...settings };
     migrateWriteScope(this.settings);
     this.isInitialized = true;
-    fixCoordinator.updateSettings(this.settings, () => this.currentSettings());
-    this.listen(this.settings.enabled === true && this.settings.autoFix === true && hasEnabledFeature(this.settings));
+    const active = effectiveSettings(this.settings);
+    fixCoordinator.updateSettings(active, () => this.currentSettings());
+    this.listen(active.enabled === true && active.autoFix === true && hasEnabledFeature(active));
   }
 
   listen(enabled) {

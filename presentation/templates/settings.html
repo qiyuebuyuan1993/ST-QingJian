@@ -10,10 +10,14 @@
       <select id="rl-profile-select" aria-describedby="rl-profile-state"></select>
       <label class="rl-switch"><span>启用清笺</span><input id="rl-enabled" role="switch" type="checkbox"></label>
     </div>
-    <p id="rl-profile-state" class="rl-note" role="status"></p>
+    <div class="rl-chat-binding">
+      <p id="rl-profile-state" class="rl-note" role="status"></p>
+      <button type="button" class="rl-button" id="rl-profile-bind" hidden>绑定当前聊天</button>
+    </div>
   </div>
   <section class="rl-repair-plan-section" id="rl-home" role="tabpanel" aria-labelledby="rl-tab-home">
     <h4 id="rl-features-title">整理内容</h4>
+    <p id="rl-profile-features" class="rl-note"></p>
     <label class="rl-choice">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6L12 3ZM4 3v4M2 5h4"/></svg>
       <span>清理推理泄漏<small>将误显示的思考过程收进酒馆推理块</small></span>
@@ -60,7 +64,7 @@
       <p id="rl-profile-order-status" class="rl-note" role="status" aria-live="polite"></p>
       <div id="rl-profile-order-list"></div>
       <button type="button" id="rl-profile-try" class="rl-button">先用示例试试</button>
-      <p class="rl-note" id="rl-profile-order-scope">保存只更新档案，不会修改聊天。</p>
+      <p class="rl-note" id="rl-profile-order-scope">保存不改聊天正文。同一档案的改动会在所有使用它的聊天中生效。</p>
       <p id="rl-profile-messages" role="status"></p>
       <details id="rl-profile-layout-section">
         <summary>手动编辑排版示例</summary>
@@ -205,14 +209,14 @@
     </div>
   </details>
   <details id="rl-release-notes">
-    <summary>版本更新说明 <small>2.1.9</small></summary>
+    <summary>版本更新说明 <small>2.2.0</small></summary>
     <div class="rl-stack">
+      <h4>2.2.0</h4>
+      <p>想给这段聊天单独选档案，先点「绑定当前聊天」，再从下拉框选择。点「解除绑定」就会恢复跟随默认。未绑定时切换档案会改变所有未绑定聊天的默认选择。</p>
+      <p>清理推理泄漏、补齐正文与时间、按档案排列标签块这三个开关随档案切换。升级后各档案沿用原来的勾选。想单独调整，可以先绑定，再复制档案并保存。</p>
       <h4>2.1.9</h4>
       <p>修复流式回复中思考文字从正文移除后没有进入酒馆推理栏的问题。酒馆清理行尾空格、续写只增加思考时，清笺也会收纳。多段思考用空行隔开，保留原有推理。</p>
       <p>中途停止时，只收纳能核对到当前候选页的思考。正文已被其他工具改写时，清笺不会用旧稿撤销这次改写。</p>
-      <h4>2.1.8</h4>
-      <p>配合支持联动的推敲使用时，正文缺少开始标签、范围明确，也能提前改写。缺少结束标签会等整条回复生成完再检查。多段正文只补能确定位置的标签。</p>
-      <p>请保存排版示例，打开「自动检查新回复」和「补齐正文与时间」，选择「直接应用」。先预览时仍由你确认。后出现的段落如果赶不上原有批次，会保留文字，不为补标签单独补发改写请求。</p>
     </div>
   </details>
   </section>
